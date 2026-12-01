@@ -17,13 +17,12 @@ setup(
     install_requires=["setuptools"],
     zip_safe=True,
     maintainer="PING CHESSMATE",
-    description="French voice recognition for CHESSMATE (Booster T1)",
+    description="French speech recognition for CHESSMATE (Booster T1)",
     license="MIT",
     tests_require=["pytest"],
     entry_points={
         "console_scripts": [
             "asr_node = chessmate_voice.asr_node:main",
-            "intent_node = chessmate_voice.intent_node:main",
         ],
     },
 )

@@ -20,7 +20,7 @@
 3. The **audio hardware layer is reusable**. `booster-audio` provides echo-cancelled (AEC) microphone audio, the direction of arrival (DOA) of a voice, and a PCM playback API, all over ROS 2/DDS. We can plug **our own French ASR → LLM → TTS** on top of it.
 4. The RTC pipeline already has an **"LLM → robot action" mechanism**. The LLM writes `【[{"cmd":"nod"}]】` in its reply, the RTC client parses it, runs the action and hides the bracket from speech. We should copy this pattern for chess (`chess_move`, `resign`…).
 5. **Recommended architecture:** keep Booster's audio service and motion API, and replace ASR/LLM/TTS with our own ROS 2 nodes (local Whisper-FR + Piper-FR, or cloud equivalents). Use `python-chess` + Stockfish for the game and an LLM only for dialogue and commentary. Section 6 gives the details.
-6. **§10 is the step-by-step plan for French voice recognition**, with the full code (already unit-tested for the parser and VAD parts).
+6. **§10 is the first test: make the robot understand spoken French** (speech → French text, no chess yet). It covers the plan, how the code works and a measured test protocol. The code is in `ros2_ws/src/chessmate_voice/`.
 
 ---
 
@@ -38,7 +38,7 @@ The backup folder is in `.gitignore`. **Never commit it.**
 | ⭐⭐⭐ | `BoosterRos2Interface/install/booster_interface/share/booster_interface/` → `msg/Subtitle.msg`, `srv/RpcService.srv`, `msg/BoosterApiReqMsg.msg` | Message formats for `/ai_subtitle` and for every RPC call (`api_id` + JSON `body`) | Import them in our nodes (`from booster_interface.msg import Subtitle`) |
 | ⭐⭐⭐ | `RTCCli/bin/load_device.sh` | Shows how the mic ("NationalChip"/"iflytek") and speaker ("C-Media") are selected with `pactl` | Run it before our ASR node so PulseAudio's default source is the mic array (§10) |
 | ⭐⭐⭐ | `BoosterRos2/fastdds_profile.xml` | DDS **only allows 127.0.0.1, 192.168.10.101, 192.168.10.102** | Explains why a laptop on Wi-Fi sees no topics. Run our nodes on the robot |
-| ⭐⭐ | `BoosterAudio/bin/booster-audio` | Audio service: echo cancellation (AEC), voice direction (DOA), PCM playback, capture streams (`rt/booster/audio/*`) | Phase 2 of §10: clean mic audio + interrupting the robot while it speaks |
+| ⭐⭐ | `BoosterAudio/bin/booster-audio` | Audio service: echo cancellation (AEC), voice direction (DOA), PCM playback, capture streams (`rt/booster/audio/*`) | Improvement in §10.8: clean mic audio, and later interrupting the robot while it speaks |
 | ⭐⭐ | `BoosterLui/bin/booster_lui` (+ `start_client.sh`) | Separate ASR + TTS service (Volcengine), publishes `/lui_asr_chunk`, no LLM, no French | Reference / plan B (§3) |
 | ⭐⭐ | `booster_agent_data/data/agents/extract/com.boosterobotics.ai_chat/agent.json` + `agent/multi_voice_agent/...` | Hi Chat: persona prompts, the `【[{"cmd":…}]】` action table, StartChat fields | Reuse the action-tag convention (§2.4, §6.4) |
 | ⭐⭐ | `RTCCli/bin/booster_rtc_cli` | Hi Chat cloud client, subtitle parser, action executor | Understand §2. Do not modify |
@@ -475,944 +475,221 @@ Turn **face tracking off** (`enable_face_tracking: false`, or StopFaceTracking t
 
 ---
 
-## 10. Voice recognition (French): implementation plan and code
+## 10. First test: make the robot understand spoken French
 
-### 10.1 What we build and why
+### 10.1 Goal and scope
+
+**Goal:** prove that the Booster T1 can turn spoken French into correct French text, and measure how well.
+That is the first brick of CV06. The technical dossier showed that the built-in Hi Chat pipeline fails here: it transcribes French as Chinese.
+
+**In scope:** microphone → voice detection → French speech recognition → text on a ROS 2 topic, plus a test protocol with numbers.
+**Not in scope yet:** chess move parsing, LLM, speech output (TTS), gestures. They come after this test (§10.9).
+
+The code is the package [`ros2_ws/src/chessmate_voice/`](ros2_ws/src/chessmate_voice/). Its README has the commands in short form.
+
+### 10.2 How it works
 
 ```
- mic array ──PulseAudio──► [chessmate_asr]                               [chessmate_intent]
- (default source set       sounddevice 16 kHz mono                       french_chess.classify()
-  by load_device.sh)         │                                             ▲            │
-                             ▼                                             │            ▼
-                           VadSegmenter (webrtcvad)  ──utterance──►  faster-whisper   /chessmate/intent
-                           cuts speech into phrases                  language="fr"    {"type":"move","uci":"g1f3"}
-                             ▲            ▲                            │              {"type":"command","name":"resign"}
-   /chessmate/asr/enable ────┘            │                            ▼              {"type":"chat"} → LLM
-   (game: human's turn)     /chessmate/tts/speaking            /chessmate/asr/text
-                            (TTS: mute while robot talks)      {"text":"cavalier f3","confidence":0.83,...}
-                                                                       ▲
-                                                 /chessmate/game/fen ──┘ (board, for legality)
+ mic array ──PulseAudio──► [chessmate_asr node]
+ (default source set         sounddevice: 16 kHz mono, 30 ms frames
+  by load_device.sh)            │
+                                ▼
+                             VadSegmenter (webrtcvad): keeps only the parts where someone speaks,
+                                │                      one chunk per phrase
+                                ▼
+                             faster-whisper, language="fr"  (runs on the robot, offline)
+                                │
+                                ▼
+                             filters: drop noise / invented sentences
+                                │
+                                ▼
+                        /chessmate/asr/text   {"text": "quel âge as-tu", "confidence": 0.86,
+                                               "audio_s": 1.7, "asr_s": 0.9, "latency_s": 1.0}
 ```
-
-Design choices:
 
 | Choice | Why |
 |---|---|
-| **Local ASR (faster-whisper)** | Works offline (school network), good French, free. Booster's cloud ASR cannot do French (§2.5) |
-| **VAD + whole-phrase transcription** (not word-by-word streaming) | Chess phrases are short (1–3 s). Whisper is more accurate on a complete phrase, and the code stays simple |
-| **webrtcvad** first | Tiny, no PyTorch on the robot. Silero VAD can replace it later if noise is a problem (§10.14) |
-| **`initial_prompt` with chess words** | Pushes Whisper toward "cavalier f3" instead of "cavalier et f3" or "c'est 3" |
-| **Deterministic French parser before any LLM** | Moves must be exact and legal. Regex + python-chess is predictable and testable. The LLM only handles chat (CdC: separate game information from conversation) |
-| **Mute while the robot speaks** | The PulseAudio mic has no echo cancellation, so the robot would hear itself. Phase 2 switches to `booster-audio` AEC |
-| **`std_msgs/String` + JSON** | No custom interface package to build while we iterate. Move to a `chessmate_interfaces` package once the format is stable |
-| **Pure-Python `french_chess.py`** (no ROS) | The parser can be developed and unit-tested on any laptop, in parallel with the robot work |
+| **faster-whisper, local** | Good French out of the box, free, works without internet (school network), runs on the Jetson CPU. Booster's cloud ASR cannot do French (§2.5) |
+| **One phrase at a time** (voice detection, then transcription) | Whisper is more accurate on a complete phrase than word by word, and the code stays simple |
+| **webrtcvad** for voice detection | Tiny, no PyTorch needed. Silero VAD can replace it if noise is a problem (§10.8) |
+| **Plain PulseAudio microphone** | Easiest way to start. Booster's echo-cancelled audio (§4.1) can replace it later |
+| **No vocabulary hint by default** | We want to measure Whisper's *general* French. The `initial_prompt` parameter exists for later, e.g. for chess words |
+| **WER (word error rate) test set** | Gives a number for CV06 instead of "it seems to work" |
 
-### 10.2 The plan
+### 10.3 The plan
 
-| Step | Where | Deliverable | Done when |
+| Step | Where | What you do | Done when |
 |---|---|---|---|
-| 1. Check the microphone | Robot | A clean 16 kHz recording of your voice | You can hear yourself clearly in `/tmp/test.wav` |
-| 2. Install + quick test | Robot | `asr_quicktest.py` working; ASR time noted for `base` and `small` | "cavalier f3" is transcribed correctly from ~1 m, in < 1.5 s |
-| 3. French parser + tests | **Any laptop** (in parallel with 1–2) | `french_chess.py` + `test_french_chess.py` | `pytest` is green (already true: 19 tests pass) |
-| 4. ROS 2 package | Robot | `chessmate_voice` package: `asr_node` + `intent_node` + launch | Saying "cavalier f3" prints `move g1f3` on `/chessmate/intent` |
-| 5. Integration | Robot | Game node publishes FEN + enable, TTS node publishes speaking | Robot does not react to its own voice. It listens only on the human's turn |
-| 6. CV06 test protocol | Robot | Dataset + `eval_asr.py` report | Accuracy table in the test report (targets in §10.12) |
-| 7. Improvements (if needed) | Robot | Vosk grammar / AEC / GPU / push-to-talk | Targets met in noisy conditions |
+| 1. Microphone | Robot | Record and play back your voice | `/tmp/test.wav` is clear |
+| 2. Quick test | Robot | Install, run `asr_quicktest.py` with `base` and `small` | You see your French phrases transcribed and how long it takes |
+| 3. Live ROS 2 node | Robot | Build the package, launch it, `ros2 topic echo` | Phrases you say appear on `/chessmate/asr/text` |
+| 4. Record the test set | Robot | `record_dataset.py`: 28 phrases × several speakers × quiet/noisy | All wav files recorded |
+| 5. Measure | Robot | `eval_asr.py` for each model | WER table in the test report; model chosen |
 
-### 10.3 Step 1: check the microphone (robot)
+### 10.4 Steps 1 and 2: microphone and quick test
 
 ```bash
 ssh booster@<robot-ip>
-bash /opt/booster/RTCCli/bin/load_device.sh        # sets PulseAudio default source = mic array, sink = speaker
+bash /opt/booster/RTCCli/bin/load_device.sh        # PulseAudio default source = mic array, sink = speaker
 pactl list short sources                           # you should see a NationalChip (or iflytek) source
 parecord --channels=1 --rate=16000 --format=s16le --file-format=wav /tmp/test.wav   # speak, then Ctrl+C
-paplay /tmp/test.wav                               # play it back on the robot speaker
-```
-Do not start Hi Chat (LT+RT+X) during our tests: it would also answer the player.
+paplay /tmp/test.wav
 
-### 10.4 Step 2: install and quick test (robot)
-
-```bash
+# Install (once)
 sudo apt install -y libportaudio2 portaudio19-dev python3-dev python3-venv python3-colcon-common-extensions
-python3 -m venv --system-site-packages ~/chessmate_venv     # system site-packages: keeps access to ROS python libs
+python3 -m venv --system-site-packages ~/chessmate_venv     # keeps access to the ROS python libs
 source ~/chessmate_venv/bin/activate
-pip install "numpy<2" faster-whisper sounddevice webrtcvad-wheels python-chess pytest
-# "numpy<2": stay compatible with the ROS Humble Python packages.
-# On the Jetson (aarch64), the pip build of CTranslate2 is CPU-only, so we use device="cpu", compute_type="int8".
-
-# Download the models once (needs internet; or download on a PC and copy the folder with scp):
+pip install "numpy<2" faster-whisper sounddevice webrtcvad-wheels
 mkdir -p ~/chessmate/models
 python3 -c "from faster_whisper import WhisperModel as M; [M(m, download_root='$HOME/chessmate/models') for m in ('base','small')]"
 
-sudo nvpmodel -q          # check the Jetson power mode: use the max-performance mode for tests (sudo jetson_clocks)
+# Quick test (no ROS): press Enter, speak French for 5 s, read the result
+python3 <repo>/ros2_ws/src/chessmate_voice/tools/asr_quicktest.py base
+python3 <repo>/ros2_ws/src/chessmate_voice/tools/asr_quicktest.py small
+```
+Notes:
+- Do not start Hi Chat (LT+RT+X) during the tests: it would also answer.
+- `"numpy<2"` keeps the venv compatible with the ROS Humble Python packages.
+- The pip build of CTranslate2 (the engine behind faster-whisper) is CPU-only on the Jetson, so the code uses `device="cpu", compute_type="int8"`.
+- Put the Jetson in its max-performance power mode for speed tests (`sudo nvpmodel -q`, `sudo jetson_clocks`).
+- **The speed on the robot has not been measured yet.** This step is where we find out. Keep the smallest model that understands you well with an ASR time under ~1.5 s per phrase.
+
+### 10.5 Step 3: live ROS 2 node
+
+```bash
+source /opt/ros/humble/setup.bash
+source ~/chessmate_venv/bin/activate          # BEFORE colcon build (see setup.cfg below)
+cd <repo>/ros2_ws && colcon build --symlink-install --packages-select chessmate_voice
+source install/setup.bash
+ros2 launch chessmate_voice voice.launch.py   # parameters in config/voice.yaml
+
+# second terminal (same source lines):
+ros2 topic echo /chessmate/asr/text
+ros2 topic pub --once /chessmate/asr/enable std_msgs/msg/Bool "{data: false}"   # stop listening
+ros2 topic pub --once /chessmate/asr/enable std_msgs/msg/Bool "{data: true}"    # listen again
 ```
 
-`tools/asr_quicktest.py` (no ROS: checks quality and speed):
-```python
-"""Step 2 smoke test, no ROS: python3 asr_quicktest.py [model] [seconds]
-Press Enter, speak, read the transcription and the time it took."""
-import sys
-import time
+Package files:
 
-import sounddevice as sd
-from faster_whisper import WhisperModel
+| File | Role |
+|---|---|
+| `chessmate_voice/vad.py` | Cuts the mic stream into phrases |
+| `chessmate_voice/asr_node.py` | Mic → French text → `/chessmate/asr/text` |
+| `chessmate_voice/filters.py` | Drops Whisper's invented sentences |
+| `chessmate_voice/metrics.py` | WER / CER computation for the evaluation |
+| `config/voice.yaml` | All parameters (model, language, VAD settings…) |
+| `launch/voice.launch.py` | Starts the node with the config |
+| `setup.cfg` | Its `[build_scripts] executable = /usr/bin/env python3` makes `ros2 run` use the venv's Python. Without it: `ModuleNotFoundError: faster_whisper` |
+| `test/` | Unit tests (11, pass on PC): VAD logic, WER, hallucination filter |
+| `tools/` | `asr_quicktest.py`, `phrases_fr.csv`, `record_dataset.py`, `eval_asr.py` |
 
-SR = 16000
-MODEL = sys.argv[1] if len(sys.argv) > 1 else "small"
-SECONDS = float(sys.argv[2]) if len(sys.argv) > 2 else 4.0
-PROMPT = "Partie d'échecs. Cavalier f3, fou c4, dame d1, pion e4, petit roque, échec."
+### 10.6 How the code works
 
-t0 = time.monotonic()
-model = WhisperModel(MODEL, device="cpu", compute_type="int8")
-print(f"model '{MODEL}' loaded in {time.monotonic() - t0:.1f} s")
+**`vad.py`: finding the phrases.**
+- The audio comes in **30 ms frames** (480 samples). WebRTC VAD says "speech / not speech" for each one.
+- **Start of a phrase:** the last 300 ms are kept in a ring buffer. When ≥ 80 % of them are speech, the phrase starts *including* those 300 ms, so the first syllable is not cut. A click or knock (a few frames) is ignored.
+- **End of a phrase:** after 600 ms of silence (`end_silence_ms`), or after 8 s as a safety limit.
+- `vad_aggressiveness` 0–3: higher = stricter about what counts as speech (3 for a noisy room).
 
-while True:
-    input(f"\n[Entrée] puis parle pendant {SECONDS:.0f} s... ")
-    audio = sd.rec(int(SECONDS * SR), samplerate=SR, channels=1, dtype="float32")
-    sd.wait()
-    t0 = time.monotonic()
-    segments, _ = model.transcribe(audio[:, 0], language="fr", beam_size=5, initial_prompt=PROMPT)
-    text = " ".join(s.text.strip() for s in segments)   # transcription really runs here
-    print(f"[{time.monotonic() - t0:.2f} s] {text}")
-```
-
-How to choose the model: run it with `base`, then with `small`, and say 10 phrases each ("cavalier f3", "pion e2 en e4", "petit roque", "j'abandonne", "quel temps fait-il"…).
-Take the **smallest model that gets the moves right** with an ASR time under ~1.5 s. If even `base` is too slow, see the GPU option in §10.14.
-(The speed on the Orin CPU has not been measured yet. This step measures it.)
-
-### 10.5 Step 4: ROS 2 package layout
-
-> **The package exists in the repo:** [`ros2_ws/src/chessmate_voice/`](ros2_ws/src/chessmate_voice/), with build and run steps in its README.
-> The code below is the same as those files. If they ever differ, the files in the repo are the reference.
-> With the repo cloned on the robot, build from `<repo>/ros2_ws` instead of `~/chessmate_ws`.
-
-```
-ros2_ws/src/chessmate_voice/
-├── package.xml
-├── setup.py
-├── setup.cfg
-├── resource/chessmate_voice                 (empty file, required by ament_python)
-├── config/voice.yaml
-├── launch/voice.launch.py
-├── chessmate_voice/
-│   ├── __init__.py                          (empty)
-│   ├── vad.py            ← speech segmentation
-│   ├── vocab.py          ← Whisper prompt + hallucination filter
-│   ├── asr_node.py       ← mic → text
-│   ├── french_chess.py   ← text → move / command / chat (pure Python)
-│   └── intent_node.py    ← ROS wrapper of french_chess
-├── test/
-│   ├── test_french_chess.py
-│   └── test_vad.py
-└── tools/
-    ├── asr_quicktest.py
-    ├── record_dataset.py
-    └── eval_asr.py
-```
-
-`package.xml`:
-```xml
-<?xml version="1.0"?>
-<package format="3">
-  <name>chessmate_voice</name>
-  <version>0.1.0</version>
-  <description>French voice recognition for CHESSMATE (Booster T1)</description>
-  <maintainer email="team@example.com">PING CHESSMATE</maintainer>
-  <license>MIT</license>
-  <exec_depend>rclpy</exec_depend>
-  <exec_depend>std_msgs</exec_depend>
-  <test_depend>python3-pytest</test_depend>
-  <export><build_type>ament_python</build_type></export>
-</package>
-```
-
-`setup.py`:
-```python
-from glob import glob
-from setuptools import setup
-
-package_name = "chessmate_voice"
-setup(
-    name=package_name,
-    version="0.1.0",
-    packages=[package_name],
-    data_files=[
-        ("share/ament_index/resource_index/packages", [f"resource/{package_name}"]),
-        (f"share/{package_name}", ["package.xml"]),
-        (f"share/{package_name}/launch", glob("launch/*.py")),
-        (f"share/{package_name}/config", glob("config/*.yaml")),
-    ],
-    install_requires=["setuptools"],
-    entry_points={"console_scripts": [
-        "asr_node = chessmate_voice.asr_node:main",
-        "intent_node = chessmate_voice.intent_node:main",
-    ]},
-)
-```
-
-`setup.cfg`. The last block matters: without it, `ros2 run` starts the nodes with `/usr/bin/python3`, which cannot see the venv packages (`ModuleNotFoundError: faster_whisper`):
-```ini
-[develop]
-script_dir=$base/lib/chessmate_voice
-[install]
-install_scripts=$base/lib/chessmate_voice
-[build_scripts]
-executable = /usr/bin/env python3
-```
-
-### 10.6 `vad.py`: cutting the audio into phrases
-
-How it works:
-- The audio arrives in **30 ms frames** (480 samples, 960 bytes). WebRTC VAD answers "speech / not speech" for each frame.
-- **Start:** a ring buffer holds the last 300 ms (10 frames). When ≥ 80 % of them are speech, the phrase starts, **including those 300 ms** so the first syllable is kept. A single click or knock (a few frames) does not start a phrase.
-- **End:** after `end_silence_ms` (600 ms) of non-speech, or after 8 s (a safety cut), the phrase is returned.
-- `aggressiveness` 0–3: higher = stricter about what counts as speech (use 3 in a noisy room).
-
-```python
-"""Cuts a 16 kHz mono int16 stream into utterances with WebRTC VAD."""
-import collections
-
-import webrtcvad
-
-SAMPLE_RATE = 16000
-FRAME_MS = 30                                          # webrtcvad accepts 10, 20 or 30 ms
-FRAME_BYTES = SAMPLE_RATE * FRAME_MS // 1000 * 2       # 480 samples * 2 bytes = 960
-
-
-class VadSegmenter:
-    def __init__(self, aggressiveness=2, preroll_ms=300, start_ratio=0.8,
-                 end_silence_ms=600, max_utterance_s=8.0):
-        self.vad = webrtcvad.Vad(aggressiveness)        # 0 = permissive ... 3 = strict
-        self.ring = collections.deque(maxlen=preroll_ms // FRAME_MS)
-        self.start_count = int(self.ring.maxlen * start_ratio)
-        self.end_frames = end_silence_ms // FRAME_MS
-        self.max_frames = int(max_utterance_s * 1000 / FRAME_MS)
-        self.reset()
-
-    def reset(self):
-        self.ring.clear()
-        self.frames = []
-        self.in_speech = False
-        self.silent = 0
-
-    def push(self, frame: bytes):
-        """Feed one 30 ms frame. Returns the utterance bytes when it ends, else None."""
-        speech = self.vad.is_speech(frame, SAMPLE_RATE)
-        if not self.in_speech:
-            self.ring.append((frame, speech))
-            if sum(s for _, s in self.ring) >= self.start_count:
-                self.in_speech = True                    # keep the pre-roll: no cut first syllable
-                self.frames = [f for f, _ in self.ring]
-                self.ring.clear()
-                self.silent = 0
-            return None
-        self.frames.append(frame)
-        self.silent = 0 if speech else self.silent + 1
-        if self.silent >= self.end_frames or len(self.frames) >= self.max_frames:
-            utterance = b"".join(self.frames)
-            self.reset()
-            return utterance
-        return None
-```
-
-### 10.7 `vocab.py`: vocabulary hint and hallucination filter
-
-On silence or noise, Whisper sometimes "hears" subtitle credits from its training data ("Sous-titres réalisés par la communauté d'Amara.org"). This is a known problem in French. We drop those texts.
-
-```python
-"""Vocabulary shared by the ASR node and the evaluation tools."""
-
-# Whisper's initial_prompt biases the decoder toward these spellings
-# (otherwise it may write "cavalier et f3" or "c'est 3").
-CHESS_PROMPT = (
-    "Partie d'échecs. Cavalier f3, fou c4, dame d1, tour a1, roi e1, pion e4, "
-    "e2 en e4, petit roque, grand roque, échec, prend, promotion en dame. "
-    "J'abandonne. Annule. À toi."
-)
-
-# Whisper (French) invents these sentences on silence or noise: drop them.
-HALLUCINATIONS = (
-    "amara.org", "sous-titres", "sous-titrage", "merci d'avoir regardé",
-    "abonnez-vous", "merci de votre attention",
-)
-```
-
-### 10.8 `asr_node.py`: microphone → text
-
-Three threads run in this node. Understanding them avoids most bugs:
+**`asr_node.py`: three threads.** Knowing them avoids most bugs:
 
 | Thread | Runs | Rule |
 |---|---|---|
-| **Audio** (PortAudio callback `on_audio`) | Every 30 ms | Must return fast: only VAD (microseconds), never Whisper, never ROS calls. Hands finished phrases to a queue |
-| **ASR worker** (`worker`) | When a phrase is in the queue | Runs Whisper (the slow part) and publishes the result |
-| **ROS executor** (`rclpy.spin`) | On incoming messages | `on_enable` / `on_speaking` switch listening on and off |
+| Audio (`on_audio`, PortAudio callback) | Every 30 ms | Must return fast: only voice detection (microseconds), never Whisper or ROS calls. Puts finished phrases in a queue |
+| ASR worker (`worker`) | When a phrase is queued | Runs Whisper (the slow part) and publishes the text |
+| ROS executor (`rclpy.spin`) | On incoming messages | `/chessmate/asr/enable` and `/chessmate/tts/speaking` turn listening off and on |
 
-A `threading.Lock` protects the shared state (VAD, buffer, flags). The queue holds at most 3 phrases. If Whisper is too slow, new phrases are **dropped with a warning** instead of piling up seconds of delay.
+A lock protects the shared state. The queue holds at most 3 phrases: if Whisper falls behind, new phrases are dropped with a warning instead of building up seconds of delay.
 
-The output is filtered:
-- `no_speech_prob` > 0.6 → that segment is probably noise and is removed.
-- Known hallucinations → dropped.
-- `confidence = exp(mean(avg_logprob))` ≈ the average probability of each token (0–1). `intent_node` uses it to ask "tu peux répéter ?" instead of playing a doubtful move.
-
+The heart of the worker:
 ```python
-"""Microphone -> VAD -> faster-whisper (French) -> /chessmate/asr/text (JSON in std_msgs/String)."""
-import json
-import queue
-import threading
-import time
-
-import numpy as np
-import rclpy
-import sounddevice as sd
-from faster_whisper import WhisperModel
-from rclpy.node import Node
-from std_msgs.msg import Bool, String
-
-from chessmate_voice.vad import FRAME_BYTES, SAMPLE_RATE, VadSegmenter
-from chessmate_voice.vocab import CHESS_PROMPT, HALLUCINATIONS
-
-
-class AsrNode(Node):
-    def __init__(self):
-        super().__init__("chessmate_asr")
-        params = {
-            "model": "small", "device": "cpu", "compute_type": "int8", "model_dir": "",
-            "input_device": "", "vad_aggressiveness": 2, "end_silence_ms": 600,
-            "min_utterance_ms": 400, "max_no_speech_prob": 0.6, "post_tts_holdoff_s": 0.4,
-        }
-        for name, default in params.items():
-            self.declare_parameter(name, default)
-        p = lambda name: self.get_parameter(name).value  # noqa: E731
-
-        self.min_utt_bytes = int(SAMPLE_RATE * 2 * p("min_utterance_ms") / 1000)
-        self.max_no_speech = p("max_no_speech_prob")
-        self.holdoff = p("post_tts_holdoff_s")
-
-        t0 = time.monotonic()
-        self.model = WhisperModel(p("model"), device=p("device"), compute_type=p("compute_type"),
-                                  download_root=p("model_dir") or None)
-        self.get_logger().info(f"Whisper '{p('model')}' loaded in {time.monotonic() - t0:.1f} s")
-
-        self.pub = self.create_publisher(String, "/chessmate/asr/text", 10)
-        self.create_subscription(Bool, "/chessmate/asr/enable", self.on_enable, 10)
-        self.create_subscription(Bool, "/chessmate/tts/speaking", self.on_speaking, 10)
-
-        # State shared between the audio thread, the ROS callbacks and the ASR worker.
-        self.lock = threading.Lock()
-        self.enabled = True
-        self.robot_speaking = False
-        self.muted_until = 0.0
-        self.seg = VadSegmenter(p("vad_aggressiveness"), end_silence_ms=p("end_silence_ms"))
-        self.buf = bytearray()
-        self.jobs = queue.Queue(maxsize=3)
-        threading.Thread(target=self.worker, daemon=True).start()
-
-        self.stream = sd.RawInputStream(
-            samplerate=SAMPLE_RATE, channels=1, dtype="int16", blocksize=FRAME_BYTES // 2,
-            device=p("input_device") or None, callback=self.on_audio)
-        self.stream.start()
-        self.get_logger().info("Listening (fr)...")
-
-    # --- ROS callbacks -------------------------------------------------------------
-    def on_enable(self, msg: Bool):
-        with self.lock:
-            self.enabled = msg.data
-            if not msg.data:
-                self.seg.reset()
-                self.buf.clear()
-
-    def on_speaking(self, msg: Bool):
-        # No echo cancellation on the plain PulseAudio mic: do not listen to ourselves.
-        with self.lock:
-            self.robot_speaking = msg.data
-            if msg.data:
-                self.seg.reset()
-                self.buf.clear()
-            else:
-                self.muted_until = time.monotonic() + self.holdoff
-
-    # --- Audio thread (PortAudio): keep it short, no Whisper and no ROS calls here ---
-    def on_audio(self, indata, frames, time_info, status):
-        with self.lock:
-            if not self.enabled or self.robot_speaking or time.monotonic() < self.muted_until:
-                return
-            self.buf.extend(bytes(indata))
-            while len(self.buf) >= FRAME_BYTES:
-                frame = bytes(self.buf[:FRAME_BYTES])
-                del self.buf[:FRAME_BYTES]
-                utterance = self.seg.push(frame)
-                if utterance and len(utterance) >= self.min_utt_bytes:
-                    try:
-                        self.jobs.put_nowait((time.monotonic(), utterance))
-                    except queue.Full:
-                        self.get_logger().warn("ASR is lagging, utterance dropped")
-
-    # --- ASR worker thread ---------------------------------------------------------
-    def worker(self):
-        while rclpy.ok():
-            t_end, utterance = self.jobs.get()
-            audio = np.frombuffer(utterance, dtype=np.int16).astype(np.float32) / 32768.0
-            t0 = time.monotonic()
-            segments, _ = self.model.transcribe(
-                audio, language="fr", beam_size=5, temperature=0.0,
-                initial_prompt=CHESS_PROMPT, condition_on_previous_text=False, vad_filter=False)
-            segments = [s for s in segments if s.no_speech_prob < self.max_no_speech]  # runs here
-            asr_s = time.monotonic() - t0
-            text = " ".join(s.text.strip() for s in segments).strip()
-            if not text or any(h in text.lower() for h in HALLUCINATIONS):
-                self.get_logger().debug(f"dropped: {text!r}")
-                continue
-            confidence = float(np.exp(np.mean([s.avg_logprob for s in segments])))
-            payload = {
-                "text": text,
-                "confidence": round(confidence, 3),
-                "audio_s": round(len(audio) / SAMPLE_RATE, 2),
-                "asr_s": round(asr_s, 2),
-                "latency_s": round(time.monotonic() - t_end, 2),   # end of speech -> text
-            }
-            self.pub.publish(String(data=json.dumps(payload, ensure_ascii=False)))
-            self.get_logger().info(f"[{asr_s:.2f} s] {text}  (conf {confidence:.2f})")
-
-
-def main():
-    rclpy.init()
-    node = AsrNode()
-    try:
-        rclpy.spin(node)
-    except KeyboardInterrupt:
-        pass
-    finally:
-        node.stream.stop()
-        node.destroy_node()
-        rclpy.try_shutdown()
+segments, _ = self.model.transcribe(
+    audio, language=self.language, beam_size=self.beam_size, temperature=0.0,
+    initial_prompt=self.initial_prompt, condition_on_previous_text=False, vad_filter=False)
+segments = [s for s in segments if s.no_speech_prob < self.max_no_speech]  # runs here
+text = " ".join(s.text.strip() for s in segments).strip()
+if not text or is_hallucination(text):
+    continue
+confidence = float(np.exp(np.mean([s.avg_logprob for s in segments])))
 ```
-Notes:
-- `model.transcribe()` returns a **lazy generator**. Nothing is computed until the list comprehension reads it, which is why the timing is taken after that line.
-- `condition_on_previous_text=False` and `temperature=0.0`: each phrase is independent and decoded the same way every time. This avoids Whisper repeating or inventing text.
-- `input_device` empty = PulseAudio default source (set by `load_device.sh`). If you get "Invalid sample rate", set it to `"pulse"` so PulseAudio resamples to 16 kHz.
-
-### 10.9 `french_chess.py`: text → move, command or chat
-
-How it works:
-1. **`tokenize`**: lower-case; split "e4" / "E-4" / "exd5" into "e 4" / "e x d 5"; remove punctuation.
-2. **`find_squares`**: a square = a *letter word* followed by a *number word*. Letters accept spoken/mis-transcribed forms ("dé", "gé", "ache"…) and numbers accept words ("quatre"). "de" and "ce" are **not** letters, because they are ordinary French words.
-3. **`parse_move`**: filter the **legal moves** of the current board by destination square, origin square (if said), piece ("cavalier"…), capture ("prend") and promotion. Result:
-   - one candidate → `move`;
-   - several → `ambiguous` (the robot asks "quel cavalier ?");
-   - none → `illegal`.
-   Using legal moves means we never accept an impossible move, even if the transcription is a bit wrong. Rules: "e4" alone = pawn move (chess convention); castling with "petit/grand roque"; promotion to queen by default.
-4. **`classify`**: priority commands (stop/undo/resign) → move → other commands → `chat` (forwarded to the LLM).
-   A long sentence with only one bare square ("il y a 3 pièces") is treated as chat, not as the move a3.
-
-```python
-"""French chess phrase parser. Pure Python + python-chess, no ROS: unit-test it on any PC."""
-import re
-
-import chess
-
-PIECES = {"roi": chess.KING, "dame": chess.QUEEN, "reine": chess.QUEEN, "tour": chess.ROOK,
-          "fou": chess.BISHOP, "cavalier": chess.KNIGHT, "pion": chess.PAWN}
-
-# Spoken / mis-transcribed forms of the file letters. "de" and "ce" are deliberately
-# absent: they are common French words. A letter only counts if a number follows it.
-LETTERS = {"a": "a", "ah": "a", "b": "b", "bé": "b", "c": "c", "cé": "c", "d": "d", "dé": "d",
-           "e": "e", "eu": "e", "f": "f", "ef": "f", "effe": "f", "g": "g", "gé": "g",
-           "h": "h", "ache": "h", "hache": "h"}
-NUMBERS = {"1": 1, "un": 1, "2": 2, "deux": 2, "3": 3, "trois": 3, "4": 4, "quatre": 4,
-           "5": 5, "cinq": 5, "6": 6, "six": 6, "7": 7, "sept": 7, "8": 8, "huit": 8}
-CAPTURE = {"prend", "prends", "mange", "manges", "capture", "x"}
-
-# (name, regex on the lower-cased text). First match wins.
-COMMANDS = [
-    ("stop", r"\b(stop|arrête|tais-toi)\b"),
-    ("undo", r"\b(annule|annuler|reviens en arrière|retour en arrière)\b"),
-    ("resign", r"\b(j'abandonne|abandonne|abandon)\b"),
-    ("draw", r"\b(nulle|match nul|partie nulle)\b"),
-    ("new_game", r"\b(nouvelle partie|on recommence|recommencer)\b"),
-    ("hint", r"\b(conseil|indice|aide-moi|aide moi|meilleur coup)\b"),
-    ("repeat", r"\b(répète|répéter|pardon)\b"),
-    ("yes", r"^\s*(oui|ouais|exactement|d'accord|c'est ça)\b"),
-    ("no", r"^\s*(non|pas du tout)\b"),
-    ("my_move_done", r"\b(à toi|à ton tour|c'est à toi|j'ai joué|j'ai fini)\b"),
-]
-PRIORITY_COMMANDS = {"stop", "undo", "resign"}  # win even if the sentence contains a square
-
-
-def tokenize(text: str) -> list[str]:
-    t = text.lower().replace("’", "'")
-    t = re.sub(r"\b([a-h])x([a-h][1-8])\b", r"\1 x \2", t)    # "exd5"       -> "e x d5"
-    t = re.sub(r"\b([a-h])\s*-?\s*([1-8])\b", r" \1 \2 ", t)  # "E4", "f-3"  -> "e 4", "f 3"
-    t = re.sub(r"[^\w\s]", " ", t)                             # punctuation and apostrophes
-    return t.split()
-
-
-def find_squares(tokens: list[str]) -> list[int]:
-    squares, i = [], 0
-    while i < len(tokens) - 1:
-        letter, number = LETTERS.get(tokens[i]), NUMBERS.get(tokens[i + 1])
-        if letter and number:
-            squares.append(chess.parse_square(f"{letter}{number}"))
-            i += 2
-        else:
-            i += 1
-    return squares
-
-
-def _result(cands: list[chess.Move], board: chess.Board, squares=()) -> dict:
-    if not cands:
-        return {"type": "illegal", "squares": [chess.square_name(s) for s in squares]}
-    if len(cands) == 1:
-        return {"type": "move", "uci": cands[0].uci(), "san": board.san(cands[0])}
-    return {"type": "ambiguous", "candidates": [m.uci() for m in cands],
-            "san": [board.san(m) for m in cands]}
-
-
-def parse_move(text: str, board: chess.Board) -> dict:
-    """Return {"type": "move"|"ambiguous"|"illegal"|"none", ...} for the side to move."""
-    toks = tokenize(text)
-    legal = list(board.legal_moves)
-
-    if "roque" in toks:
-        side = "petit" if "petit" in toks else "grand" if "grand" in toks else None
-        cands = [m for m in legal if board.is_castling(m)
-                 and (side is None or board.is_kingside_castling(m) == (side == "petit"))]
-        return _result(cands, board)
-
-    squares = find_squares(toks)
-    if not squares:
-        return {"type": "none"}
-
-    pieces = [PIECES[t] for t in toks if t in PIECES]
-    mover = pieces[0] if pieces else None
-    promo = None
-    if any(t.startswith(("promo", "promu")) for t in toks):
-        options = [p for p in pieces if p in (chess.QUEEN, chess.ROOK, chess.BISHOP, chess.KNIGHT)]
-        promo = options[-1] if options else chess.QUEEN
-        if len(pieces) == 1 and mover == promo:   # "promotion cavalier e8": the mover is a pawn
-            mover = chess.PAWN
-    capture = any(t in CAPTURE for t in toks)
-
-    # A long sentence with a single bare square ("il y a 3 pièces") is chat, not a move.
-    if mover is None and len(squares) == 1 and not capture and len(toks) > 5:
-        return {"type": "none"}
-
-    to_sq = squares[-1]
-    from_sq = squares[0] if len(squares) >= 2 else None
-    cands = [m for m in legal
-             if m.to_square == to_sq
-             and (from_sq is None or m.from_square == from_sq)
-             and (mover is None or board.piece_type_at(m.from_square) == mover)
-             and (not capture or board.is_capture(m))
-             and m.promotion in (None, promo or chess.QUEEN)]
-    if mover is None and from_sq is None:          # chess convention: "e4" alone = pawn move
-        pawn_moves = [m for m in cands if board.piece_type_at(m.from_square) == chess.PAWN]
-        cands = pawn_moves or cands
-    return _result(cands, board, squares)
-
-
-def classify(text: str, board: chess.Board) -> dict:
-    """Priority command > move > other command > chat (sent to the LLM)."""
-    low = text.lower().replace("’", "'")
-    cmd = next((name for name, rx in COMMANDS if re.search(rx, low)), None)
-    if cmd in PRIORITY_COMMANDS:
-        return {"type": "command", "name": cmd}
-    move = parse_move(text, board)
-    if move["type"] != "none":
-        return move
-    if cmd:
-        return {"type": "command", "name": cmd}
-    return {"type": "chat"}
-```
-
-`test/test_french_chess.py`. **All 19 cases pass** (python-chess 1.11, pytest). Add a test case every time the evaluation (§10.12) finds a new mistranscription:
-```python
-import chess
-import pytest
-
-from chessmate_voice.french_chess import classify
-
-START = chess.Board()
-
-
-@pytest.mark.parametrize("text, uci", [
-    ("e4", "e2e4"),
-    ("Pion E2 en E4.", "e2e4"),
-    ("cavalier f3", "g1f3"),
-    ("Cavalier en F-3", "g1f3"),
-    ("dé quatre", "d2d4"),
-    ("J'ai joué cavalier c3", "b1c3"),
-])
-def test_moves_from_start(text, uci):
-    r = classify(text, START)
-    assert r["type"] == "move" and r["uci"] == uci
-
-
-def test_castling():
-    b = chess.Board()
-    for san in ["e4", "e5", "Nf3", "Nc6", "Bc4", "Bc5"]:
-        b.push_san(san)
-    assert classify("petit roque", b)["uci"] == "e1g1"
-
-
-def test_capture():
-    b = chess.Board("rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR w KQkq d6 0 2")
-    assert classify("e prend d5", b)["uci"] == "e4d5"
-    assert classify("exd5", b)["uci"] == "e4d5"
-
-
-def test_promotion():
-    b = chess.Board("8/4P3/8/8/8/8/k7/4K3 w - - 0 1")
-    assert classify("e8 promotion cavalier", b)["uci"] == "e7e8n"
-    assert classify("pion e8", b)["uci"] == "e7e8q"      # queen by default
-
-
-def test_ambiguous():
-    b = chess.Board("rnbqkbnr/pppppppp/8/8/3P4/5N2/PPP1PPPP/RNBQKB1R w KQkq - 0 1")
-    r = classify("cavalier d2", b)
-    assert r["type"] == "ambiguous" and set(r["candidates"]) == {"b1d2", "f3d2"}
-
-
-def test_illegal():
-    assert classify("cavalier e5", START)["type"] == "illegal"
-
-
-@pytest.mark.parametrize("text, name", [
-    ("J'abandonne", "resign"),
-    ("annule mon coup", "undo"),
-    ("c'est à toi", "my_move_done"),
-    ("Oui", "yes"),
-    ("tu peux me donner un conseil ?", "hint"),
-])
-def test_commands(text, name):
-    assert classify(text, START) == {"type": "command", "name": name}
-
-
-@pytest.mark.parametrize("text", [
-    "Quel temps fait-il aujourd'hui ?",
-    "il y a 3 pièces sur la table",
-    "C'est quoi ton nom ?",
-])
-def test_chat(text):
-    assert classify(text, START) == {"type": "chat"}
-```
-
-`test/test_vad.py` checks the segmentation logic with a scripted VAD, so no microphone or webrtcvad is needed (4 tests, all pass):
-```python
-import sys
-import types
-
-sys.modules.setdefault("webrtcvad", types.SimpleNamespace(Vad=lambda a: None))
-from chessmate_voice.vad import FRAME_BYTES, VadSegmenter  # noqa: E402
-
-
-def run(pattern):
-    seg = VadSegmenter()
-    it = iter(pattern)
-    seg.vad = types.SimpleNamespace(is_speech=lambda f, sr: next(it))
-    out = []
-    for _ in pattern:
-        u = seg.push(b"\0" * FRAME_BYTES)
-        if u:
-            out.append(len(u) // FRAME_BYTES)
-    return out
-
-
-def test_silence_gives_nothing():
-    assert run([False] * 100) == []
-
-
-def test_one_utterance():
-    # 20 silence, 30 speech, 25 silence -> starts after 8 voiced frames, ends after 20 silent
-    frames = run([False] * 20 + [True] * 30 + [False] * 25)
-    assert len(frames) == 1
-    assert frames[0] == 10 + 22 + 20   # 10 pre-roll + remaining 22 speech + 20 silent frames
-
-
-def test_short_click_ignored():
-    assert run([False] * 10 + [True] * 3 + [False] * 50) == []
-
-
-def test_max_length_cut():
-    frames = run([True] * 600)
-    assert frames and frames[0] == int(8000 / 30)
-```
-Run on any PC: `pip install python-chess pytest` then `python -m pytest test` from the package folder.
-
-`intent_node.py` (the ROS wrapper):
-```python
-"""/chessmate/asr/text + /chessmate/game/fen -> /chessmate/intent (JSON in std_msgs/String)."""
-import json
-
-import chess
-import rclpy
-from rclpy.node import Node
-from rclpy.qos import DurabilityPolicy, QoSProfile
-from std_msgs.msg import String
-
-from chessmate_voice.french_chess import classify
-
-MOVE_TYPES = ("move", "ambiguous", "illegal")
-
-
-class IntentNode(Node):
-    def __init__(self):
-        super().__init__("chessmate_intent")
-        self.declare_parameter("min_confidence", 0.45)
-        self.min_conf = self.get_parameter("min_confidence").value
-        self.board = chess.Board()
-        # "Latched" topic: we receive the last FEN even if we start after the game node.
-        # The game node must publish with the same TRANSIENT_LOCAL durability.
-        latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
-        self.create_subscription(String, "/chessmate/game/fen", self.on_fen, latched)
-        self.create_subscription(String, "/chessmate/asr/text", self.on_text, 10)
-        self.pub = self.create_publisher(String, "/chessmate/intent", 10)
-
-    def on_fen(self, msg: String):
-        self.board = chess.Board(msg.data)
-
-    def on_text(self, msg: String):
-        asr = json.loads(msg.data)
-        intent = classify(asr["text"], self.board)
-        if intent["type"] in MOVE_TYPES and asr["confidence"] < self.min_conf:
-            intent = {"type": "clarify", "reason": "low_confidence"}   # "Tu peux répéter ?"
-        intent.update(text=asr["text"], confidence=asr["confidence"])
-        self.pub.publish(String(data=json.dumps(intent, ensure_ascii=False)))
-        self.get_logger().info(f"{asr['text']!r} -> {intent['type']} {intent.get('uci', '')}")
-
-
-def main():
-    rclpy.init()
-    node = IntentNode()
-    try:
-        rclpy.spin(node)
-    except KeyboardInterrupt:
-        pass
-    finally:
-        node.destroy_node()
-        rclpy.try_shutdown()
-```
-
-### 10.10 Launch, run and manual tests
-
-`config/voice.yaml`:
-```yaml
-chessmate_asr:
-  ros__parameters:
-    model: small                 # result of step 2 (base | small | medium)
-    device: cpu
-    compute_type: int8
-    model_dir: /home/booster/chessmate/models
-    input_device: ""             # "" = PulseAudio default source; "pulse" if sample-rate errors
-    vad_aggressiveness: 2        # 3 in a noisy room
-    end_silence_ms: 600          # raise to 800 if phrase ends are cut
-    min_utterance_ms: 400
-    max_no_speech_prob: 0.6
-    post_tts_holdoff_s: 0.4
-chessmate_intent:
-  ros__parameters:
-    min_confidence: 0.45         # tune with eval_asr.py results
-```
-
-`launch/voice.launch.py`:
-```python
-import os
-
-from ament_index_python.packages import get_package_share_directory
-from launch import LaunchDescription
-from launch_ros.actions import Node
-
-
-def generate_launch_description():
-    cfg = os.path.join(get_package_share_directory("chessmate_voice"), "config", "voice.yaml")
-    return LaunchDescription([
-        Node(package="chessmate_voice", executable="asr_node", name="chessmate_asr",
-             parameters=[cfg], output="screen"),
-        Node(package="chessmate_voice", executable="intent_node", name="chessmate_intent",
-             parameters=[cfg], output="screen"),
-    ])
-```
-
-Build and run on the robot:
-```bash
-source /opt/ros/humble/setup.bash
-source ~/chessmate_venv/bin/activate                 # BEFORE colcon build (see setup.cfg note)
-cd ~/chessmate_ws && colcon build --symlink-install --packages-select chessmate_voice
-source install/setup.bash
-bash /opt/booster/RTCCli/bin/load_device.sh
-ros2 launch chessmate_voice voice.launch.py
-```
-
-Manual tests in a second terminal (same `source` lines):
-```bash
-ros2 topic echo /chessmate/intent                    # then say "cavalier f3" → type: move, uci: g1f3
-
-# Test the intent node without speaking:
-ros2 topic pub --once /chessmate/asr/text std_msgs/msg/String \
-  "{data: '{\"text\": \"petit roque\", \"confidence\": 0.9}'}"
-
-# Give it a position (latched like the game node will do):
-ros2 topic pub --once --qos-durability transient_local /chessmate/game/fen std_msgs/msg/String \
-  "{data: 'r1bqk1nr/pppp1ppp/2n5/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4'}"
-
-# Simulate the game / TTS nodes:
-ros2 topic pub --once /chessmate/asr/enable   std_msgs/msg/Bool "{data: false}"   # stop listening
-ros2 topic pub --once /chessmate/tts/speaking std_msgs/msg/Bool "{data: true}"    # robot talks → muted
-```
-
-### 10.11 Integration contract (for the game, TTS and LLM nodes)
-
-| Topic | Type | Publisher → Subscriber | Content |
-|---|---|---|---|
-| `/chessmate/asr/enable` | `std_msgs/Bool` | game → ASR | `true` during the human's turn or when the robot asks a question |
-| `/chessmate/tts/speaking` | `std_msgs/Bool` | TTS → ASR | `true` while the speaker plays, `false` right after |
-| `/chessmate/game/fen` | `std_msgs/String`, **TRANSIENT_LOCAL** | game → intent | Current FEN after every move |
-| `/chessmate/asr/text` | `std_msgs/String` (JSON) | ASR → intent, logs | `{"text","confidence","audio_s","asr_s","latency_s"}` |
-| `/chessmate/intent` | `std_msgs/String` (JSON) | intent → game / dialogue | See below |
-
-What the receiver of `/chessmate/intent` should do:
-
-| `type` | Example | Expected reaction |
-|---|---|---|
-| `move` | `{"uci":"g1f3","san":"Nf3"}` | Compare with the move seen by the vision system. If it agrees (or there is no vision yet), apply it. `nod` |
-| `ambiguous` | `{"candidates":["b1d2","f3d2"]}` | Say "Quel cavalier : celui en b1 ou en f3 ?" and wait for the answer |
-| `illegal` | `{"squares":["e5"]}` | `shake_head` + "Ce coup n'est pas possible." |
-| `clarify` | low confidence | "Pardon, tu peux répéter ?" |
-| `command` | `{"name":"resign"}` | Game action (resign, undo, draw, new_game, hint, yes/no…) |
-| `chat` | anything else | Forward `text` to the LLM node (§6.4) |
-
-### 10.12 CV06 test protocol
-
-1. Write `phrases.csv` with ~40 phrases: 20 moves (include castling, captures, promotions and ambiguous cases, with a FEN), 10 commands and 10 chat sentences:
-   ```csv
-   id,fen,text,expected_type,expected_uci
-   m01,,cavalier f3,move,g1f3
-   m02,,pion e2 en e4,move,e2e4
-   m03,rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR w KQkq d6 0 2,e prend d5,move,e4d5
-   c01,,j'abandonne,command,resign
-   t01,,quel âge as-tu,chat,
+- `language="fr"` forces French. Without it, Whisper guesses the language from the first seconds and can get it wrong on short phrases.
+- `transcribe()` returns a **lazy generator**: the work happens when the list is built.
+- `condition_on_previous_text=False`, `temperature=0.0`: each phrase is independent and decoded the same way every time, which avoids repeated or invented text.
+- `no_speech_prob > 0.6` → that piece is probably noise and is removed.
+- `is_hallucination()`: on silence, French Whisper sometimes writes subtitle credits ("Sous-titres réalisés par la communauté d'Amara.org"). These are dropped.
+- `confidence` = the average probability of each word piece (0–1). It is published so later nodes can ask "tu peux répéter ?" when it is low.
+- `/chessmate/tts/speaking` is not used yet. It is there so the robot won't transcribe its own voice once it can speak (the PulseAudio mic has no echo cancellation).
+
+**`metrics.py`: how the score is computed.**
+- Both texts are normalized: lower case, no punctuation, apostrophes split words ("l'école" → "l école").
+- **WER** = (substituted + deleted + inserted words) / words actually said. 0 % = perfect; "je suis un rabot" for "je suis un robot" = 25 %.
+- Accents count: "echecs" for "échecs" is an error, because the text would be wrong for the LLM later.
+- Numbers: Whisper writes "22", not "vingt-deux", so the test phrases use digits.
+
+### 10.7 Steps 4 and 5: test protocol (CV06, French understanding)
+
+1. **Phrases:** [`tools/phrases_fr.csv`](ros2_ws/src/chessmate_voice/tools/phrases_fr.csv) has 28 everyday French phrases in 4 categories:
+
+   | Category | Examples | Why |
+   |---|---|---|
+   | `short` (8) | "oui", "arrête", "tu peux répéter" | Short commands are hardest for VAD + ASR |
+   | `question` (8) | "quel âge as-tu", "qui t'a fabriqué" | What players will ask the robot |
+   | `sentence` (8) | "le robot lève le bras droit puis le bras gauche" | Longer natural speech |
+   | `numbers` (4) | "j'ai 22 ans", "compte jusqu'à 10" | Number formatting |
+
+   Add or change phrases as needed. Keep the columns `id,category,text`.
+2. **Record with the robot's microphone**, standing where a player will stand (~1 m in front of the robot). Use at least 3 different voices × 2 conditions: quiet room, and people talking nearby:
+   ```bash
+   cd <repo>/ros2_ws/src/chessmate_voice
+   python3 tools/record_dataset.py tools/phrases_fr.csv ~/chessmate/dataset thomas quiet
+   python3 tools/record_dataset.py tools/phrases_fr.csv ~/chessmate/dataset thomas noisy
    ```
-   (For `command` rows, the `expected_uci` column holds the command name.)
-2. Record it **with the robot's microphone**, from the player's position (~1 m): at least 3 different speakers × 2 conditions (quiet room; people talking nearby). Use `tools/record_dataset.py`:
-   ```python
-   """Record the CV06 test set: python3 record_dataset.py phrases.csv dataset/ <speaker> [quiet|noisy]
-   phrases.csv columns: id,fen,text,expected_type,expected_uci  (fen empty = start position)"""
-   import csv
-   import os
-   import sys
-   import wave
-
-   import sounddevice as sd
-
-   SR, SECONDS = 16000, 4.0
-   phrases_csv, out_root, speaker = sys.argv[1:4]
-   condition = sys.argv[4] if len(sys.argv) > 4 else "quiet"
-   out_dir = os.path.join(out_root, f"{speaker}_{condition}")
-   os.makedirs(out_dir, exist_ok=True)
-
-   with open(phrases_csv, encoding="utf-8") as f:
-       for row in csv.DictReader(f):
-           path = os.path.join(out_dir, f"{row['id']}.wav")
-           if os.path.exists(path):
-               continue                                   # resume an interrupted session
-           input(f"\n[{row['id']}] Dis : « {row['text']} »   ([Entrée] pour enregistrer)")
-           audio = sd.rec(int(SECONDS * SR), samplerate=SR, channels=1, dtype="int16")
-           sd.wait()
-           with wave.open(path, "wb") as w:
-               w.setnchannels(1)
-               w.setsampwidth(2)
-               w.setframerate(SR)
-               w.writeframes(audio.tobytes())
-           print("  saved", path)
+   Each phrase is recorded for 5 s after pressing Enter. An interrupted session resumes where it stopped.
+3. **Evaluate** each model on the same recordings:
+   ```bash
+   PYTHONPATH=. python3 tools/eval_asr.py tools/phrases_fr.csv ~/chessmate/dataset base
+   PYTHONPATH=. python3 tools/eval_asr.py tools/phrases_fr.csv ~/chessmate/dataset small
    ```
-3. Evaluate each model (`base`, `small`, …) with `tools/eval_asr.py`:
-   ```python
-   """CV06 evaluation: python3 eval_asr.py phrases.csv dataset/ [model]
-   Runs Whisper + the French parser on every recorded wav and prints accuracy per phrase type."""
-   import collections
-   import csv
-   import glob
-   import os
-   import statistics
-   import sys
-   import time
-   import wave
-
-   import chess
-   import numpy as np
-   from faster_whisper import WhisperModel
-
-   from chessmate_voice.french_chess import classify
-   from chessmate_voice.vocab import CHESS_PROMPT
-
-   phrases_csv, dataset = sys.argv[1:3]
-   model = WhisperModel(sys.argv[3] if len(sys.argv) > 3 else "small", device="cpu", compute_type="int8")
-   phrases = {r["id"]: r for r in csv.DictReader(open(phrases_csv, encoding="utf-8"))}
-
-   ok, total, times, errors = collections.Counter(), collections.Counter(), [], []
-   for path in sorted(glob.glob(os.path.join(dataset, "*", "*.wav"))):
-       row = phrases[os.path.splitext(os.path.basename(path))[0]]
-       with wave.open(path) as w:
-           audio = np.frombuffer(w.readframes(w.getnframes()), np.int16).astype(np.float32) / 32768
-       t0 = time.monotonic()
-       segments, _ = model.transcribe(audio, language="fr", beam_size=5, initial_prompt=CHESS_PROMPT,
-                                      condition_on_previous_text=False)
-       text = " ".join(s.text.strip() for s in segments)
-       times.append(time.monotonic() - t0)
-       got = classify(text, chess.Board(row["fen"] or chess.STARTING_FEN))
-       exp_type = row["expected_type"]
-       good = got["type"] == exp_type and (exp_type != "move" or got.get("uci") == row["expected_uci"])
-       if exp_type == "command":
-           good = good and got.get("name") == row["expected_uci"]   # command name in that column
-       total[exp_type] += 1
-       ok[exp_type] += good
-       if not good:
-           errors.append(f"{path}: said «{row['text']}» heard «{text}» -> {got}")
-
-   for t in total:
-       print(f"{t:8s} {ok[t]:3d}/{total[t]:3d}  = {100 * ok[t] / total[t]:5.1f} %")
-   print(f"ASR time: median {statistics.median(times):.2f} s, max {max(times):.2f} s")
-   print("\nErrors:\n" + "\n".join(errors))
-   ```
-4. Also measure live: **false triggers** during 10 minutes of background conversation with listening on.
-5. Proposed targets. The CdC says levels are defined during the project, so agree on them with the supervisor:
+   Output: WER and % of perfect phrases per speaker/condition and per category, ASR time (median/max), and the 15 worst phrases with what was heard.
+4. **Live check** with the ROS node (§10.5): 5 minutes of free conversation, and note
+   - phrases missed,
+   - **false triggers** (text published while nobody spoke to the robot),
+   - delay felt between end of speech and text (`latency_s` in the message).
+5. **Proposed targets.** The CdC says levels are set during the project, so agree on them with the supervisor:
 
    | Metric | Quiet | Noisy |
    |---|---|---|
-   | Moves understood correctly | ≥ 90 % | ≥ 80 % |
-   | Commands understood correctly | ≥ 95 % | ≥ 90 % |
-   | Chat wrongly taken as a move | ≤ 2 % | ≤ 5 % |
-   | End of speech → intent (median) | ≤ 1.5 s | ≤ 1.5 s |
+   | WER (all phrases) | ≤ 15 % | ≤ 25 % |
+   | `short` phrases understood perfectly | ≥ 90 % | ≥ 80 % |
+   | End of speech → text (median) | ≤ 1.5 s | ≤ 1.5 s |
+   | False triggers (5 min, background talk) | 0–1 | ≤ 3 |
 
-6. For each error in the report, either add the mistranscribed form to `LETTERS`/`COMMANDS` **plus a unit test**, or tune the parameters.
+6. **Report:** the tables from `eval_asr.py` for each model, the chosen model and why, and a comparison with Hi Chat (which transcribes French as Chinese).
 
-### 10.13 Troubleshooting
+### 10.8 Troubleshooting and improvements
 
 | Symptom | Fix |
 |---|---|
-| `ModuleNotFoundError: faster_whisper` with `ros2 run` | Activate the venv **before** `colcon build`, and check the `[build_scripts]` block in `setup.cfg` |
+| `ModuleNotFoundError: faster_whisper` with `ros2 run`/`launch` | Activate the venv **before** `colcon build`, and keep the `[build_scripts]` block in `setup.cfg` |
 | Silence / wrong microphone | Run `load_device.sh`; list devices with `python3 -m sounddevice`; set `input_device` |
 | `Invalid sample rate` | `input_device: "pulse"` (PulseAudio resamples to 16 kHz) |
-| The robot reacts to its own voice | The TTS node must publish `/chessmate/tts/speaking`; increase `post_tts_holdoff_s` |
-| End of phrase cut ("cavalier f…") | `end_silence_ms: 800` |
-| Noise starts phrases | `vad_aggressiveness: 3`; enable listening only on the human's turn |
-| "c'est 3" instead of "c3", etc. | Add the observed form to the parser + a test; enrich `CHESS_PROMPT` |
-| Too slow | Smaller model (`base`); Jetson max power mode (`sudo nvpmodel`, `sudo jetson_clocks`); GPU option below |
+| End of phrase cut | `end_silence_ms: 800` |
+| Noise or background talk starts phrases | `vad_aggressiveness: 3`; turn listening off with `/chessmate/asr/enable` when not needed |
+| Short words missed ("oui") | `min_utterance_ms: 250` |
+| Too slow | Smaller model (`base`); Jetson max power mode; GPU option below |
 | "ASR is lagging, utterance dropped" | Whisper is slower than speech: same fixes as "too slow" |
+| Invented sentences still appear | Add them to `HALLUCINATIONS` in `filters.py` (+ a test) |
 
-### 10.14 Phase 2 improvements (only if the targets are not met)
+If the targets are not met:
+1. **Bigger model on the GPU:** whisper.cpp built with CUDA, or a CUDA build of CTranslate2, makes `medium` fast enough.
+2. **Silero VAD** instead of webrtcvad: better in noise (needs onnxruntime).
+3. **Booster's echo-cancelled audio** (§4.1, `booster-audio` capture stream "naec"): cleaner sound, and later the robot can listen while it talks.
+4. **Push-to-talk** on a controller button (`/button_event`) for very noisy demo rooms.
+5. **Cloud ASR** (Azure, Google, Deepgram…) as a comparison point, if the school network allows it.
 
-1. **Vosk with a restricted grammar for moves** (`vosk-model-small-fr`). It can only output words from the chess vocabulary, so it is very robust and fast for moves and never hallucinates. Run it on the same VAD phrases, and keep Whisper for chat:
-   ```python
-   import json, vosk
-   WORDS = ("roi dame tour fou cavalier pion a b c d e f g h un deux trois quatre cinq six sept huit "
-            "en prend petit grand roque promotion abandonne annule oui non")
-   rec = vosk.KaldiRecognizer(vosk.Model("vosk-model-small-fr-0.22"), 16000, json.dumps([WORDS, "[unk]"]))
-   rec.AcceptWaveform(utterance_bytes)
-   text = json.loads(rec.FinalResult())["text"]      # then french_chess.classify(text, board)
-   ```
-   Words missing from the model's lexicon are ignored with a warning in the log, so check it.
-2. **Echo cancellation through `booster-audio`** (§4.1): read the AEC ("naec") capture stream instead of PulseAudio. The robot can then keep listening while it speaks, and the player can interrupt it. This needs the audio API ids from the Booster SDK.
-3. **Silero VAD** instead of webrtcvad: more robust in noise, needs onnxruntime.
-4. **GPU**: whisper.cpp built with CUDA on the Orin, or a CUDA build of CTranslate2. This makes the `medium` model fast enough for better accuracy.
-5. **Push-to-talk** on a controller button (`/button_event`) or a custom wake word (openWakeWord, e.g. "Hé Chessmate") for noisy demo rooms.
-6. **Custom messages** (`chessmate_interfaces` package with `AsrResult.msg`, `Intent.msg`) once the JSON format is stable.
+### 10.9 After this test
+
+Once French is understood reliably, the next steps build on `/chessmate/asr/text`:
+1. **Speech output in French** (Piper, §5), publishing `/chessmate/tts/speaking` so the ASR node mutes itself.
+2. **Understanding chess phrases:** a parser for moves and commands ("cavalier f3", "j'abandonne"), checked against legal moves with python-chess (idea in §6.3). The `initial_prompt` parameter can then bias Whisper toward chess words.
+3. **LLM dialogue** for everything that is not a game command (§6.4).

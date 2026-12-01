@@ -1,5 +1,6 @@
-"""CV06 evaluation: python3 eval_asr.py phrases.csv dataset/ [model]
-Runs Whisper + the French parser on every recorded wav and prints accuracy per phrase type."""
+"""French ASR evaluation: python3 eval_asr.py phrases_fr.csv dataset/ [model]
+Transcribes every recorded wav and reports the word error rate (WER) per speaker/condition
+and per phrase category, the share of phrases understood perfectly, and the ASR time."""
 import collections
 import csv
 import glob
@@ -9,38 +10,51 @@ import sys
 import time
 import wave
 
-import chess
 import numpy as np
 from faster_whisper import WhisperModel
 
-from chessmate_voice.french_chess import classify
-from chessmate_voice.vocab import CHESS_PROMPT
+from chessmate_voice.filters import is_hallucination
+from chessmate_voice.metrics import normalize, word_errors
 
 phrases_csv, dataset = sys.argv[1:3]
-model = WhisperModel(sys.argv[3] if len(sys.argv) > 3 else "small", device="cpu", compute_type="int8")
+model_name = sys.argv[3] if len(sys.argv) > 3 else "small"
+model = WhisperModel(model_name, device="cpu", compute_type="int8")
 phrases = {r["id"]: r for r in csv.DictReader(open(phrases_csv, encoding="utf-8"))}
 
-ok, total, times, errors = collections.Counter(), collections.Counter(), [], []
+# key -> [word errors, reference words, perfect phrases, phrases]
+stats = collections.defaultdict(lambda: [0, 0, 0, 0])
+times, rows = [], []
 for path in sorted(glob.glob(os.path.join(dataset, "*", "*.wav"))):
+    group = os.path.basename(os.path.dirname(path))            # e.g. "thomas_quiet"
     row = phrases[os.path.splitext(os.path.basename(path))[0]]
     with wave.open(path) as w:
         audio = np.frombuffer(w.readframes(w.getnframes()), np.int16).astype(np.float32) / 32768
     t0 = time.monotonic()
-    segments, _ = model.transcribe(audio, language="fr", beam_size=5, initial_prompt=CHESS_PROMPT,
+    segments, _ = model.transcribe(audio, language="fr", beam_size=5,
                                    condition_on_previous_text=False)
-    text = " ".join(s.text.strip() for s in segments)
+    hyp = " ".join(s.text.strip() for s in segments)
     times.append(time.monotonic() - t0)
-    got = classify(text, chess.Board(row["fen"] or chess.STARTING_FEN))
-    exp_type = row["expected_type"]
-    good = got["type"] == exp_type and (exp_type != "move" or got.get("uci") == row["expected_uci"])
-    if exp_type == "command":
-        good = good and got.get("name") == row["expected_uci"]   # command name in that column
-    total[exp_type] += 1
-    ok[exp_type] += good
-    if not good:
-        errors.append(f"{path}: said «{row['text']}» heard «{text}» -> {got}")
+    if is_hallucination(hyp):
+        hyp = ""
+    errors, n = word_errors(row["text"], hyp)
+    perfect = normalize(row["text"]) == normalize(hyp)
+    for key in (f"group:{group}", f"category:{row['category']}", "ALL"):
+        s = stats[key]
+        s[0] += errors
+        s[1] += n
+        s[2] += perfect
+        s[3] += 1
+    rows.append((errors / max(n, 1), group, row["id"], row["text"], hyp))
 
-for t in total:
-    print(f"{t:8s} {ok[t]:3d}/{total[t]:3d}  = {100 * ok[t] / total[t]:5.1f} %")
-print(f"ASR time: median {statistics.median(times):.2f} s, max {max(times):.2f} s")
-print("\nErrors:\n" + "\n".join(errors))
+print(f"model: {model_name}\n")
+print(f"{'':26s} {'phrases':>7s} {'WER':>7s} {'perfect':>8s}")
+for key in sorted(stats, key=lambda k: (k == "ALL", k)):
+    e, n, ok, total = stats[key]
+    print(f"{key:26s} {total:7d} {100 * e / max(n, 1):6.1f}% {100 * ok / total:7.1f}%")
+print(f"\nASR time per phrase: median {statistics.median(times):.2f} s, max {max(times):.2f} s")
+
+print("\nWorst phrases:")
+for w, group, pid, ref, hyp in sorted(rows, reverse=True)[:15]:
+    if w == 0:
+        break
+    print(f"  {w:5.0%}  {group}/{pid}: said «{ref}»  heard «{hyp}»")

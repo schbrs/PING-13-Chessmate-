@@ -1,4 +1,6 @@
-"""Microphone -> VAD -> faster-whisper (French) -> /chessmate/asr/text (JSON in std_msgs/String)."""
+"""Microphone -> VAD -> faster-whisper (French) -> /chessmate/asr/text (JSON in std_msgs/String).
+
+First goal: check that the robot understands spoken French. No chess logic here."""
 import json
 import queue
 import threading
@@ -11,8 +13,8 @@ from faster_whisper import WhisperModel
 from rclpy.node import Node
 from std_msgs.msg import Bool, String
 
+from chessmate_voice.filters import is_hallucination
 from chessmate_voice.vad import FRAME_BYTES, SAMPLE_RATE, VadSegmenter
-from chessmate_voice.vocab import CHESS_PROMPT, HALLUCINATIONS
 
 
 class AsrNode(Node):
@@ -20,6 +22,7 @@ class AsrNode(Node):
         super().__init__("chessmate_asr")
         params = {
             "model": "small", "device": "cpu", "compute_type": "int8", "model_dir": "",
+            "language": "fr", "initial_prompt": "", "beam_size": 5,
             "input_device": "", "vad_aggressiveness": 2, "end_silence_ms": 600,
             "min_utterance_ms": 400, "max_no_speech_prob": 0.6, "post_tts_holdoff_s": 0.4,
         }
@@ -30,6 +33,9 @@ class AsrNode(Node):
         self.min_utt_bytes = int(SAMPLE_RATE * 2 * p("min_utterance_ms") / 1000)
         self.max_no_speech = p("max_no_speech_prob")
         self.holdoff = p("post_tts_holdoff_s")
+        self.language = p("language")
+        self.initial_prompt = p("initial_prompt") or None   # optional vocabulary hint for Whisper
+        self.beam_size = p("beam_size")
 
         t0 = time.monotonic()
         self.model = WhisperModel(p("model"), device=p("device"), compute_type=p("compute_type"),
@@ -54,7 +60,7 @@ class AsrNode(Node):
             samplerate=SAMPLE_RATE, channels=1, dtype="int16", blocksize=FRAME_BYTES // 2,
             device=p("input_device") or None, callback=self.on_audio)
         self.stream.start()
-        self.get_logger().info("Listening (fr)...")
+        self.get_logger().info(f"Listening ({self.language})...")
 
     # --- ROS callbacks -------------------------------------------------------------
     def on_enable(self, msg: Bool):
@@ -97,12 +103,13 @@ class AsrNode(Node):
             audio = np.frombuffer(utterance, dtype=np.int16).astype(np.float32) / 32768.0
             t0 = time.monotonic()
             segments, _ = self.model.transcribe(
-                audio, language="fr", beam_size=5, temperature=0.0,
-                initial_prompt=CHESS_PROMPT, condition_on_previous_text=False, vad_filter=False)
+                audio, language=self.language, beam_size=self.beam_size, temperature=0.0,
+                initial_prompt=self.initial_prompt, condition_on_previous_text=False,
+                vad_filter=False)
             segments = [s for s in segments if s.no_speech_prob < self.max_no_speech]  # runs here
             asr_s = time.monotonic() - t0
             text = " ".join(s.text.strip() for s in segments).strip()
-            if not text or any(h in text.lower() for h in HALLUCINATIONS):
+            if not text or is_hallucination(text):
                 self.get_logger().debug(f"dropped: {text!r}")
                 continue
             confidence = float(np.exp(np.mean([s.avg_logprob for s in segments])))

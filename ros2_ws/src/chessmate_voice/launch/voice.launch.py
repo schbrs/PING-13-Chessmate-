@@ -10,6 +10,4 @@ def generate_launch_description():
     return LaunchDescription([
         Node(package="chessmate_voice", executable="asr_node", name="chessmate_asr",
              parameters=[cfg], output="screen"),
-        Node(package="chessmate_voice", executable="intent_node", name="chessmate_intent",
-             parameters=[cfg], output="screen"),
     ])
