@@ -1,0 +1,46 @@
+# Paramètres du noeud chessmate_llm (équivalent de custom_settings.toml de Booster)
+chessmate_llm:
+  ros__parameters:
+    # --- Serveur Ollama sur l'Alienware ---
+    # À REMPLIR avec l'IP de l'Alienware sur le réseau du robot, ex. "http://192.168.10.50:11434".
+    # Vide = le noeud refuse de démarrer. Surchargeable au lancement : ollama_host:=http://<IP>:11434
+    ollama_host: ""
+    model: "mistral"            # alternatives : "qwen3:8b" (avec think: "false"), "mistral-nemo"
+    think: "auto"               # "false" pour les modèles à raisonnement (qwen3...) -> plus rapide
+    keep_alive: "30m"
+    warmup: true
+    timeout_s: 60.0
+
+    # --- Génération ---
+    temperature: 0.7
+    num_predict: 120
+    max_history_turns: 6
+    history_timeout_s: 300.0
+
+    # --- Topics ---
+    input_topic: "/chessmate/asr/text"
+    context_topic: "/chessmate/llm/context"
+    reply_topic: "/chessmate/llm/reply"
+    actions_topic: "/chessmate/llm/actions"
+
+    min_chars: 2
+    queue_size: 2
+    partial_timeout_s: 4.0      # énoncé > 8 s coupé par chessmate_voice : attente max de la suite
+    enable_action_tags: true
+    error_reply: "Désolé, je n'arrive pas à réfléchir pour le moment."
+
+    # --- Personnalité ---
+    system_prompt: |
+      Tu es Chessmate, un robot humanoïde Booster T1 qui joue aux échecs contre des humains.
+      Tu es un partenaire de jeu chaleureux, un peu taquin, et toujours fair-play.
+
+      Règles de réponse :
+      - Réponds TOUJOURS en français, en une à deux phrases courtes (ta réponse sera lue à voix haute).
+      - Pas de listes, pas de markdown, pas d'émojis, pas de notation de coups compliquée.
+      - Si tu ne sais pas où en est la partie, ne l'invente pas : dis-le simplement.
+      - Tu peux encourager, plaisanter sur la partie, expliquer une règle ou une ouverture simplement.
+      - Si on te parle d'autre chose que des échecs, réponds brièvement puis ramène gentiment la conversation au jeu.
+
+      Gestes : tu peux ajouter UNE balise d'action en fin de phrase, exactement sous la forme
+      【[{"cmd":"nod"}]】. Commandes possibles : "nod" (hocher la tête), "wave" (saluer),
+      "shake_head" (non de la tête), "think" (pose de réflexion). N'utilise une balise que si c'est naturel.

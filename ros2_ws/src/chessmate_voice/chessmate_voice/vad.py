@@ -16,6 +16,7 @@ class VadSegmenter:
         self.start_count = int(self.ring.maxlen * start_ratio)
         self.end_frames = end_silence_ms // FRAME_MS
         self.max_frames = int(max_utterance_s * 1000 / FRAME_MS)
+        self.last_cut_forced = False   # True if the last utterance was cut by max_utterance_s
         self.reset()
 
     def reset(self):
@@ -38,6 +39,8 @@ class VadSegmenter:
         self.frames.append(frame)
         self.silent = 0 if speech else self.silent + 1
         if self.silent >= self.end_frames or len(self.frames) >= self.max_frames:
+            # Cut by length while still talking: the sentence continues in the next utterance.
+            self.last_cut_forced = self.silent < self.end_frames
             utterance = b"".join(self.frames)
             self.reset()
             return utterance

@@ -73,6 +73,6 @@ PYTHONPATH=. python3 tools/eval_asr.py tools/phrases_fr.csv ~/chessmate/dataset 
 
 | Topic | Type | Direction |
 |---|---|---|
-| `/chessmate/asr/text` | `std_msgs/String` (JSON) | out: `{"text","confidence","audio_s","asr_s","latency_s"}` |
+| `/chessmate/asr/text` | `std_msgs/String` (JSON) | out: `{"text","confidence","audio_s","asr_s","latency_s","final"}` (`final: false` = utterance cut at 8 s, sentence continues in the next message) |
 | `/chessmate/asr/enable` | `std_msgs/Bool` | in, optional: `false` stops listening |
 | `/chessmate/tts/speaking` | `std_msgs/Bool` | in, optional: muted while the robot speaks (for later, once TTS exists) |

@@ -92,14 +92,15 @@ class AsrNode(Node):
                 utterance = self.seg.push(frame)
                 if utterance and len(utterance) >= self.min_utt_bytes:
                     try:
-                        self.jobs.put_nowait((time.monotonic(), utterance))
+                        final = not self.seg.last_cut_forced
+                        self.jobs.put_nowait((time.monotonic(), utterance, final))
                     except queue.Full:
                         self.get_logger().warn("ASR is lagging, utterance dropped")
 
     # --- ASR worker thread ---------------------------------------------------------
     def worker(self):
         while rclpy.ok():
-            t_end, utterance = self.jobs.get()
+            t_end, utterance, final = self.jobs.get()
             audio = np.frombuffer(utterance, dtype=np.int16).astype(np.float32) / 32768.0
             t0 = time.monotonic()
             segments, _ = self.model.transcribe(
@@ -119,6 +120,9 @@ class AsrNode(Node):
                 "audio_s": round(len(audio) / SAMPLE_RATE, 2),
                 "asr_s": round(asr_s, 2),
                 "latency_s": round(time.monotonic() - t_end, 2),   # end of speech -> text
+                # False when the VAD cut a long utterance (> 8 s): the sentence goes on in
+                # the next message. Consumers (chessmate_llm) merge chunks until final=True.
+                "final": final,
             }
             self.pub.publish(String(data=json.dumps(payload, ensure_ascii=False)))
             self.get_logger().info(f"[{asr_s:.2f} s] {text}  (conf {confidence:.2f})")
