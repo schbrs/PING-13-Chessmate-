@@ -19,7 +19,6 @@ setup(
     maintainer_email='ping13@chessmate.local',
     description='Noeud LLM local (Ollama) en français pour Chessmate',
     license='MIT',
-    tests_require=['pytest'],
     entry_points={
         'console_scripts': [
             'llm_node = chessmate_llm.llm_node:main',

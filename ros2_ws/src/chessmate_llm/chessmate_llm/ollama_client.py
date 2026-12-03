@@ -1,16 +1,25 @@
 """Client HTTP minimal pour l'API Ollama (/api/chat), sans dépendance externe.
 
 Utilisable seul pour tester la liaison robot -> Alienware :
-    ros2 run chessmate_llm ollama_cli --host http://<IP_ALIENWARE>:11434 --model mistral "Bonjour !"
+    ros2 run chessmate_llm ollama_cli --host http://<IP-Alienware>:11434 --model mistral "Bonjour !"
+
+Adresse d'Ollama, par ordre de priorité : paramètre/--host, sinon variable
+d'environnement CHESSMATE_OLLAMA_HOST, sinon http://localhost:11434.
 """
 import argparse
 import json
+import os
 import urllib.error
 import urllib.request
 
 
 class OllamaError(RuntimeError):
     pass
+
+
+def resolve_host(value=''):
+    """Adresse d'Ollama : valeur donnée > $CHESSMATE_OLLAMA_HOST > localhost."""
+    return (value or os.environ.get('CHESSMATE_OLLAMA_HOST') or 'http://localhost:11434').strip()
 
 
 class OllamaClient:
@@ -66,10 +75,10 @@ class OllamaClient:
 def main():
     p = argparse.ArgumentParser(description='Test rapide de la connexion à Ollama')
     p.add_argument('prompt', nargs='?', default='Bonjour, tu joues aux échecs ?')
-    p.add_argument('--host', required=True, help="ex. http://<IP de l'Alienware>:11434")
+    p.add_argument('--host', default='', help='défaut : $CHESSMATE_OLLAMA_HOST ou localhost')
     p.add_argument('--model', default='mistral')
     args = p.parse_args()
-    client = OllamaClient(args.host, args.model)
+    client = OllamaClient(resolve_host(args.host), args.model)
     print(client.chat([{'role': 'user', 'content': args.prompt}]))
 
 

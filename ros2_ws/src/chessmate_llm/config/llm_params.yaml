@@ -2,8 +2,8 @@
 chessmate_llm:
   ros__parameters:
     # --- Serveur Ollama sur l'Alienware ---
-    # À REMPLIR avec l'IP de l'Alienware sur le réseau du robot, ex. "http://192.168.10.50:11434".
-    # Vide = le noeud refuse de démarrer. Surchargeable au lancement : ollama_host:=http://<IP>:11434
+    # Laisser vide pour utiliser la variable d'environnement CHESSMATE_OLLAMA_HOST
+    # (ex. export CHESSMATE_OLLAMA_HOST=http://192.168.10.XX:11434), sinon localhost.
     ollama_host: ""
     model: "mistral"            # alternatives : "qwen3:8b" (avec think: "false"), "mistral-nemo"
     think: "auto"               # "false" pour les modèles à raisonnement (qwen3...) -> plus rapide
@@ -21,12 +21,10 @@ chessmate_llm:
     input_topic: "/chessmate/asr/text"
     context_topic: "/chessmate/llm/context"
     reply_topic: "/chessmate/llm/reply"
-    actions_topic: "/chessmate/llm/actions"
 
     min_chars: 2
+    min_confidence: 0.0         # ex. 0.5 pour ignorer les transcriptions peu sûres de Whisper
     queue_size: 2
-    partial_timeout_s: 4.0      # énoncé > 8 s coupé par chessmate_voice : attente max de la suite
-    enable_action_tags: true
     error_reply: "Désolé, je n'arrive pas à réfléchir pour le moment."
 
     # --- Personnalité ---
@@ -40,7 +38,4 @@ chessmate_llm:
       - Si tu ne sais pas où en est la partie, ne l'invente pas : dis-le simplement.
       - Tu peux encourager, plaisanter sur la partie, expliquer une règle ou une ouverture simplement.
       - Si on te parle d'autre chose que des échecs, réponds brièvement puis ramène gentiment la conversation au jeu.
-
-      Gestes : tu peux ajouter UNE balise d'action en fin de phrase, exactement sous la forme
-      【[{"cmd":"nod"}]】. Commandes possibles : "nod" (hocher la tête), "wave" (saluer),
-      "shake_head" (non de la tête), "think" (pose de réflexion). N'utilise une balise que si c'est naturel.
+      - Tu ne fais aucun geste et ne décris jamais d'action physique : tu parles seulement.

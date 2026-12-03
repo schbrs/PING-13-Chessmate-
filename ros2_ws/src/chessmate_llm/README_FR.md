@@ -5,16 +5,10 @@ Chaîne complète :
 ```
 micro -> chessmate_voice (Whisper fr) --/chessmate/asr/text--> chessmate_llm --HTTP LAN--> Ollama (Alienware, GPU)
                                                                      |
-                                     /chessmate/llm/reply  <---------+  (texte, balises retirées)
-                                     /chessmate/llm/actions <--------+  (JSON, ex. [{"cmd":"nod"}])
+                                     /chessmate/llm/reply  <---------+  (texte)
 ```
 
 Aucun service payant, aucune dépendance pip : le noeud parle à Ollama en HTTP avec la bibliothèque standard Python.
-
-**Format d'entrée** : `chessmate_voice` publie un JSON `{"text", "confidence", ..., "final"}`. Le noeud en extrait
-`text`. Il n'y a pas de résultats partiels en streaming ; seul un énoncé de plus de 8 s est coupé en morceaux
-(`"final": false`), que le noeud recolle avant d'appeler le LLM (envoi du morceau seul si la suite n'arrive pas
-dans `partial_timeout_s`). Du texte brut est aussi accepté, pratique pour les tests avec `ros2 topic pub`.
 
 ---
 
@@ -53,37 +47,41 @@ Par défaut Ollama n'écoute que sur `127.0.0.1`. Il faut qu'il écoute sur tout
 
 **Test depuis le robot** (ou n'importe quel PC du réseau) :
 ```bash
-curl http://192.168.10.50:11434/api/tags        # remplacer par l'IP de l'Alienware
+curl http://192.168.10.XX:11434/api/tags        # remplacer par l'IP de l'Alienware
 ```
 Une liste JSON des modèles doit s'afficher.
 
 ## 3. Installer le package dans le workspace
 
-Le package est dans `ros2_ws/src/chessmate_llm/`, à côté de `chessmate_voice` (branche `feature/llm-chat-1stTRY`).
+Copier le dossier `chessmate_llm/` dans `ros2_ws/src/` (à côté de `chessmate_voice`), sur la branche `feature/llm-chat` :
 
+```
+ros2_ws/
+  src/
+    chessmate_voice/
+    chessmate_llm/        <- ce dossier
+changelog/
+  2026-12-03_chessmate_llm.md   <- fichier CHANGELOG_ENTRY.md fourni, à renommer selon votre convention
+```
+
+Puis :
 ```bash
 cd ~/ros2_ws
 source /opt/ros/humble/setup.bash
-colcon build --symlink-install --packages-select chessmate_voice chessmate_llm
+colcon build --packages-select chessmate_llm
 source install/setup.bash
 ```
 
-**Avant de lancer** : mettre l'IP de l'Alienware dans `config/llm_params.yaml` (`ollama_host`, vide par défaut :
-le noeud refuse de démarrer tant qu'il n'est pas rempli), ou la passer au lancement avec `ollama_host:=...`.
-Avec `--symlink-install`, le YAML peut être modifié sans reconstruire.
+**Avant de lancer** : indiquer l'adresse de l'Alienware. Aucune IP n'est écrite dans le code. Au choix :
+- variable d'environnement (recommandé, rien à rebuild) : `export CHESSMATE_OLLAMA_HOST=http://192.168.10.XX:11434` (à mettre dans `~/.bashrc` du robot) ;
+- ou `ollama_host` dans `config/llm_params.yaml` (prioritaire sur la variable), puis reconstruire.
+
+Sans l'un ni l'autre, le noeud utilise `http://localhost:11434` (pratique pour tester sur un PC où Ollama tourne).
 
 ## 4. Lancer
 
-Chaîne complète (micro + Whisper + LLM) :
-```bash
-ros2 launch chessmate_llm chat.launch.py
-ros2 launch chessmate_llm chat.launch.py ollama_host:=http://192.168.10.50:11434   # sans toucher au YAML
-```
-
-LLM seul :
 ```bash
 ros2 launch chessmate_llm llm.launch.py
-ros2 launch chessmate_llm llm.launch.py ollama_host:=http://192.168.10.50:11434
 # ou avec un autre fichier de paramètres :
 ros2 launch chessmate_llm llm.launch.py params_file:=/chemin/vers/mes_params.yaml
 # ou sans launch, en surchargeant un paramètre :
@@ -92,7 +90,7 @@ ros2 run chessmate_llm llm_node --ros-args --params-file src/chessmate_llm/confi
 
 Test express de la liaison sans ROS :
 ```bash
-ros2 run chessmate_llm ollama_cli --host http://<IP_ALIENWARE>:11434 --model mistral "Tu joues aux échecs ?"
+ros2 run chessmate_llm ollama_cli --host http://192.168.10.XX:11434 --model mistral "Tu joues aux échecs ?"
 ```
 
 ## 5. Tester avec les topics
@@ -103,19 +101,11 @@ Terminal 2 : écouter les réponses
 ```bash
 ros2 topic echo /chessmate/llm/reply
 ```
-Terminal 3 : écouter les gestes
-```bash
-ros2 topic echo /chessmate/llm/actions
-```
-Terminal 4 : simuler l'ASR (texte brut, ou le même JSON que `chessmate_voice`)
+Terminal 3 : simuler l'ASR
 ```bash
 ros2 topic pub --once /chessmate/asr/text std_msgs/msg/String "{data: 'Bonjour Chessmate, on fait une partie ?'}"
-ros2 topic pub --once /chessmate/asr/text std_msgs/msg/String '{data: "{\"text\": \"Tu connais le roque ?\", \"final\": true}"}'
-```
-Simuler une phrase coupée en deux (une seule réponse attendue, après le 2e message) :
-```bash
-ros2 topic pub --once /chessmate/asr/text std_msgs/msg/String '{data: "{\"text\": \"Explique-moi comment\", \"final\": false}"}'
-ros2 topic pub --once /chessmate/asr/text std_msgs/msg/String '{data: "{\"text\": \"on fait le roque\", \"final\": true}"}'
+# ou au format JSON de chessmate_voice :
+ros2 topic pub --once /chessmate/asr/text std_msgs/msg/String '{data: "{\"text\": \"On joue ?\", \"confidence\": 0.9}"}'
 ```
 Donner du contexte de partie (optionnel, sera ajouté au prompt système) :
 ```bash
@@ -126,7 +116,7 @@ Effacer la mémoire de conversation (nouvelle partie / nouveau joueur) :
 ros2 service call /chessmate_llm/reset_history std_srvs/srv/Trigger
 ```
 
-Puis le test réel : `ros2 launch chessmate_llm chat.launch.py` et parler au robot.
+Puis le test réel : lancer `chessmate_voice` + `chessmate_llm` et parler au robot.
 
 ## 6. Personnaliser
 
@@ -134,22 +124,20 @@ Tout est dans `config/llm_params.yaml` (équivalent du `custom_settings.toml` de
 
 | Paramètre | Rôle |
 |---|---|
-| `system_prompt` | personnalité de Chessmate et liste des gestes autorisés |
+| `system_prompt` | personnalité de Chessmate |
 | `model`, `think` | modèle Ollama ; `think: "false"` pour les modèles à raisonnement |
 | `num_predict` | longueur max des réponses (garder court pour la future TTS) |
 | `max_history_turns`, `history_timeout_s` | mémoire de la conversation ; oubliée après 5 min de silence |
 | `keep_alive`, `warmup` | garde le modèle chargé sur le GPU, préchargé au démarrage du noeud |
+| `min_confidence` | ignore les phrases dont la confiance Whisper est trop basse (0 = désactivé) |
 | `error_reply` | phrase publiée si l'Alienware ne répond pas (vide = rien) |
-| `ollama_host` | adresse d'Ollama sur l'Alienware ; obligatoire, surchargeable par `ollama_host:=` |
-| `partial_timeout_s` | attente max de la suite d'un énoncé coupé à 8 s |
 
-**Balises d'action** : si le modèle écrit `Bien joué ! 【[{"cmd":"nod"}]】`, le texte publié est `Bien joué !` et `/chessmate/llm/actions` reçoit `[{"cmd": "nod"}]`. Aucun noeud n'exécute encore ces gestes : un futur noeud pourra s'abonner à ce topic et appeler le SDK Booster.
+Le noeud LLM ne fait que parler : il ne commande aucun mouvement. Les déplacements de pièces restent gérés par la partie échecs/manipulation du robot.
 
 ## 7. Dépannage
 
 | Symptôme | Cause probable |
 |---|---|
-| `Paramètre 'ollama_host' vide` au démarrage | IP de l'Alienware pas encore mise dans le YAML |
 | `Ollama injoignable ... Connection refused` | `OLLAMA_HOST` pas pris en compte (Ollama pas redémarré) |
 | `... timed out` | pare-feu Windows, mauvaise IP, ou profil réseau « Public » |
 | `HTTP 404 ... model not found` | modèle non téléchargé : `ollama pull <modele>` sur l'Alienware |
@@ -157,4 +145,3 @@ Tout est dans `config/llm_params.yaml` (équivalent du `custom_settings.toml` de
 | Réponses lentes en continu | modèle sur CPU (`ollama ps`) : prendre un modèle plus petit |
 | Réponses en anglais / trop longues | renforcer `system_prompt`, baisser `num_predict` |
 
-Tests unitaires : `colcon test --packages-select chessmate_llm && colcon test-result --verbose`
