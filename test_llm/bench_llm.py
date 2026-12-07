@@ -31,7 +31,14 @@ import time
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-DEFAULT_PARAMS = os.path.join(HERE, '..', 'chessmate_llm', 'config', 'llm_params.yaml')
+_PARAMS_CANDIDATES = [
+    # dépôt : test_llm/ à la racine, paquet dans ros2_ws/src/chessmate_llm
+    os.path.join(HERE, '..', 'ros2_ws', 'src', 'chessmate_llm', 'config', 'llm_params.yaml'),
+    # test_llm/ copié à côté du paquet (ex. dans ros2_ws/src/ sur le robot)
+    os.path.join(HERE, '..', 'chessmate_llm', 'config', 'llm_params.yaml'),
+]
+DEFAULT_PARAMS = os.path.normpath(next((c for c in _PARAMS_CANDIDATES if os.path.isfile(c)),
+                                       _PARAMS_CANDIDATES[0]))
 DEFAULT_SYSTEM = ("Tu es Chessmate, un robot qui joue aux échecs. Réponds en français, "
                   "en une seule phrase courte, sans notation d'échecs ni markdown.")
 
