@@ -32,9 +32,9 @@ import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 _PARAMS_CANDIDATES = [
-    # dépôt : test_llm/ à la racine, paquet dans ros2_ws/src/chessmate_llm
+    # dépôt : tests_llm/ à la racine, paquet dans ros2_ws/src/chessmate_llm
     os.path.join(HERE, '..', 'ros2_ws', 'src', 'chessmate_llm', 'config', 'llm_params.yaml'),
-    # test_llm/ copié à côté du paquet (ex. dans ros2_ws/src/ sur le robot)
+    # tests_llm/ copié à côté du paquet (ex. dans ros2_ws/src/ sur le robot)
     os.path.join(HERE, '..', 'chessmate_llm', 'config', 'llm_params.yaml'),
 ]
 DEFAULT_PARAMS = os.path.normpath(next((c for c in _PARAMS_CANDIDATES if os.path.isfile(c)),
