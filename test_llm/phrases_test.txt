@@ -1,0 +1,22 @@
+# Une phrase par ligne. Les lignes qui commencent par # sont ignorées.
+# Optionnel : "CONTEXTE: ... || question" pour injecter un contexte de partie.
+Bonjour Chessmate, on fait une partie ?
+Comment tu t'appelles ?
+C'est quoi le roque ?
+Pourquoi on fait le roque ?
+Comment se déplace le cavalier ?
+C'est quoi la prise en passant ?
+Qu'est-ce qu'un pat ?
+À quoi sert la promotion d'un pion ?
+Tu peux m'expliquer ce qu'est une ouverture ?
+Qui est en train de gagner ?
+Tu crois que j'ai bien joué ?
+Quel coup tu me conseilles ?
+Quelle est la capitale de l'Australie ?
+Raconte-moi une blague.
+Tu es un robot ?
+J'ai un peu peur de perdre.
+Tu joues depuis longtemps ?
+CONTEXTE: Tu joues les noirs. Le joueur vient de jouer son cavalier. Le moteur évalue la position comme équilibrée. || Alors, qu'est-ce que tu penses de mon coup ?
+CONTEXTE: Tu joues les blancs. Le joueur vient de perdre sa dame. Le moteur donne un net avantage aux blancs. || Aïe, je crois que j'ai fait une erreur.
+CONTEXTE: Tu joues les noirs. Échec et mat, le joueur a gagné. || J'ai gagné !

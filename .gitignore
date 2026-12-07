@@ -1,7 +1,8 @@
-# Raw dump of the robot's /opt/booster (closed binaries, 4.5 GB archive,
-# RTC credentials in RTCCli/bin/config.json, robot serial number). Never commit it.
+# Raw dumps / backups of the robot (closed binaries, 4.5 GB archive, RTC credentials
+# in RTCCli/bin/config.json, robot serial number). Never commit them.
 backup_booster/
 booster_opt/
+robot_backup/
 
 # colcon build output
 ros2_ws/build/
