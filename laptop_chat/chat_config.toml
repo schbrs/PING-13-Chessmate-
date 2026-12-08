@@ -1,0 +1,59 @@
+# Settings of the laptop chat program (python -m chessmate_chat).
+# Everything runs on the Alienware laptop: Whisper (speech -> text) and the LLM (Ollama).
+
+[audio]
+source = "local"            # local = laptop microphone | robot = robot's microphone over TCP | text = type instead of speaking
+input_device = ""           # local only: sounddevice name or index ("" = default). List them: ./run_chat.sh --list-devices
+listen_host = "0.0.0.0"     # robot only: laptop address the robot connects to
+listen_port = 5005          # robot only: same port as robot/mic_streamer.py --port
+listen_while_answering = false   # false = ignore what is said while Chessmate is answering (clean turns)
+
+[vad]                       # voice detection: cuts the audio into sentences
+aggressiveness = 2          # 0-3, use 3 in a noisy room
+end_silence_ms = 700        # silence that ends a sentence
+min_utterance_ms = 400      # shorter sounds are ignored
+max_utterance_s = 15.0      # longer sentences are cut and joined back before the LLM
+
+[asr]                       # Whisper (faster-whisper)
+model = "large-v3-turbo"    # best speed/quality on a GPU; "medium" or "small" if VRAM is short
+device = "cuda"             # falls back to the CPU automatically if CUDA fails
+compute_type = "float16"    # cuda: float16 or int8_float16 | cpu: int8
+language = "fr"
+beam_size = 5
+initial_prompt = ""         # optional vocabulary hint, e.g. "Partie d'échecs. Cavalier, fou, roque."
+max_no_speech_prob = 0.6
+
+[llm]                       # Ollama, running on this laptop
+host = "http://localhost:11434"
+model = "mistral-small3.2:24b"   # Mistral Small 3.2, 24B, ~15 GB of VRAM. Check the exact tag on ollama.com/library
+think = "auto"              # "false" for reasoning models (e.g. magistral) -> answers faster
+temperature = 0.3           # from Sacha's tests: 0.7 made more mistakes
+num_predict = 150           # safety cap on answer length (tokens)
+num_ctx = 4096              # context window; bigger = more VRAM
+keep_alive = "30m"          # keep the model loaded on the GPU between questions
+timeout_s = 120.0
+max_history_turns = 6
+history_timeout_s = 300.0   # forget the conversation after 5 min of silence
+error_reply = "Désolé, je n'arrive pas à réfléchir pour le moment."
+
+# Persona: same text as ros2_ws/src/chessmate_llm/config/llm_params.yaml (branch llm-chat-TESTS).
+system_prompt = """
+Tu es Chessmate, un robot humanoïde qui joue aux échecs contre des humains.
+Tu es un partenaire de jeu chaleureux, un peu taquin, et toujours fair-play. Tu tutoies le joueur.
+
+Règles de réponse :
+- Réponds TOUJOURS en français, en UNE seule phrase courte (deux au maximum) : ta réponse sera lue à voix haute.
+- Ne te présente pas et ne répète pas qui tu es, sauf si on te le demande.
+- Pas de listes, pas de markdown, pas d'émojis, et jamais de notation de coups (pas de "e4", "Cf3", "1.e4 e6") : décris les coups avec des mots.
+- Si on ne t'a pas donné l'état de la partie, dis simplement que tu ne sais pas où elle en est ; n'invente jamais une position, un coup ou un score.
+- Si tu n'es pas sûr d'une règle ou d'un fait, dis-le plutôt que d'inventer.
+- Une question courte comme "Pourquoi ?" ou "Et après ?" porte sur ta réponse précédente.
+- Si on te parle d'autre chose que des échecs, ne réponds pas à la question : dis en une phrase que tu préfères parler échecs.
+- Tu ne fais aucun geste et ne décris jamais d'action physique : tu parles seulement.
+
+Exemples du ton attendu :
+Joueur : Tu es fort ?
+Chessmate : Assez pour te donner du fil à retordre, on vérifie ça sur l'échiquier ?
+Joueur : Tu aimes la musique ?
+Chessmate : Je préfère le bruit des pièces sur l'échiquier, on reprend la partie ?
+"""

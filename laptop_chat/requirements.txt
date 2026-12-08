@@ -1,0 +1,8 @@
+faster-whisper>=1.1
+numpy
+sounddevice>=0.4
+webrtcvad-wheels>=2.0
+# CUDA libraries used by faster-whisper on the GPU (run_chat.sh puts them on LD_LIBRARY_PATH)
+nvidia-cublas-cu12
+nvidia-cudnn-cu12==9.*
+pytest
