@@ -130,6 +130,15 @@ def run_voice(llm, conv, ui, cfg):
     utterances = queue.Queue(maxsize=3)
     busy = threading.Event()          # set while Chessmate is answering
     min_bytes = int(SAMPLE_RATE * 2 * int(v["min_utterance_ms"]) / 1000)
+    end_silence_s = int(v["end_silence_ms"]) / 1000
+
+    def answer_busy(text, **kw):
+        """Answer with listening paused (unless listen_while_answering is on)."""
+        busy.set()
+        try:
+            answer(text, llm, conv, ui, cfg, **kw)
+        finally:
+            busy.clear()
 
     def listen():
         seg = VadSegmenter(int(v["aggressiveness"]), end_silence_ms=int(v["end_silence_ms"]),
@@ -147,8 +156,12 @@ def run_voice(llm, conv, ui, cfg):
                     del buf[:FRAME_BYTES]
                     utt = seg.push(frame)
                     if utt and len(utt) >= min_bytes:
+                        final = not seg.last_cut_forced
+                        # The VAD closes a sentence only after end_silence_ms of silence:
+                        # the speaker actually stopped that long ago. A forced cut has no silence.
+                        speech_end = time.monotonic() - (end_silence_s if final else 0.0)
                         try:
-                            utterances.put_nowait((time.monotonic(), utt, not seg.last_cut_forced))
+                            utterances.put_nowait((speech_end, utt, final))
                         except queue.Full:
                             ui.warn("Trop de phrases en attente, une phrase est ignorée.")
         except Exception as e:  # noqa: BLE001 - report audio failures instead of dying silently
@@ -165,7 +178,7 @@ def run_voice(llm, conv, ui, cfg):
         except queue.Empty:
             pending = assembler.flush_if_stale(time.monotonic())
             if pending:
-                answer(pending, llm, conv, ui, cfg)
+                answer_busy(pending)
             continue
         if item is None:
             return 1
@@ -180,11 +193,7 @@ def run_voice(llm, conv, ui, cfg):
             continue
         details = (f"parole {len(pcm) / (2 * SAMPLE_RATE):.1f} s, Whisper {asr_s:.2f} s, "
                    f"confiance {conf:.2f}")
-        busy.set()
-        try:
-            answer(full, llm, conv, ui, cfg, speech_end=speech_end, asr_details=details)
-        finally:
-            busy.clear()
+        answer_busy(full, speech_end=speech_end, asr_details=details)
 
 
 def main(argv=None):
