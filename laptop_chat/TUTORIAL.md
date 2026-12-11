@@ -66,12 +66,14 @@ cd laptop_chat
 chmod +x setup_alienware.sh run_chat.sh
 ./setup_alienware.sh
 ```
-It asks for your password (for `apt`), then installs everything. It takes a while: the LLM is about 15 GB and Whisper about 1.6 GB.
+It asks for your password (for `apt`), then installs everything. It takes a while: the LLM is about 15 GB and Whisper about 3 GB.
+
+0. lists what is **already installed**. Those steps are skipped, so you can rerun the script safely, for example after an error. To reinstall the Python environment, delete `~/chessmate_venv` first.
 1. checks the GPU;
 2. installs `python3-venv` and the audio library;
 3. creates the Python environment `~/chessmate_venv` with Whisper;
 4. installs **Ollama** and downloads **`mistral-small3.2:24b`**;
-5. downloads Whisper **`large-v3-turbo`**.
+5. downloads Whisper **`large-v3`**.
 
 ✅ It ends with `Done. Test the LLM alone: ./run_chat.sh --source text`.
 
@@ -115,7 +117,7 @@ Try a follow-up question (`Pourquoi ?`): Chessmate should remember the previous 
 ```bash
 ./run_chat.sh
 ```
-Wait for `Whisper 'large-v3-turbo' ready on cuda/float16`, then `Je t'écoute`. Say a sentence, then pause.
+Wait for `Whisper 'large-v3' ready on cuda/float16`, then `Je t'écoute`. Say a sentence, then pause.
 
 ✅ Your sentence appears after `Vous :`, then Chessmate's answer. The grey line under your sentence shows the Whisper time, which should be well under a second on the GPU.
 

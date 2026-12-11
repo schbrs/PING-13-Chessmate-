@@ -15,7 +15,7 @@ def is_hallucination(text: str) -> bool:
 
 
 class Transcriber:
-    def __init__(self, model="large-v3-turbo", device="cuda", compute_type="float16",
+    def __init__(self, model="large-v3", device="cuda", compute_type="float16",
                  language="fr", beam_size=5, initial_prompt="", max_no_speech_prob=0.6,
                  log=print):
         self.language = language

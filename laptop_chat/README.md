@@ -9,7 +9,7 @@ You speak, Whisper writes down what you said, Mistral Small (24B) answers, and t
  ROBOT (booster computer .102)                 ALIENWARE LAPTOP (Ubuntu 24.04, RTX 5090 24 GB)
  ┌───────────────────────────┐   Wi-Fi or   ┌───────────────────────────────────────────────────────────┐
  │ microphone → PulseAudio   │   cable      │ chessmate_chat                                            │
- │ robot/mic_streamer.py ────┼─── TCP ─────►│  voice detection (webrtcvad) → Whisper large-v3-turbo (GPU)│
+ │ robot/mic_streamer.py ────┼─── TCP ─────►│  voice detection (webrtcvad) → Whisper large-v3 (GPU)     │
  │ (16 kHz mono, ~32 KB/s)   │   :5005      │  → Mistral Small 3.2 24B via Ollama (GPU, localhost)      │
  └───────────────────────────┘              │  → answer printed in the terminal                         │
                                             └───────────────────────────────────────────────────────────┘
@@ -22,8 +22,8 @@ No ROS is needed on the laptop. The robot runs ROS 2 Humble (Ubuntu 22.04) and o
 | Model | Role | Approx. VRAM |
 |---|---|---|
 | `mistral-small3.2:24b` (Ollama, 4-bit) | Answers | ~15 GB + context |
-| Whisper `large-v3-turbo` (float16) | Speech → text | ~2 GB |
-| **Total** | | **~17–18 GB of 24 GB** |
+| Whisper `large-v3` (float16) | Speech → text | ~4 GB |
+| **Total** | | **~19–20 GB of 24 GB** |
 
 Check the exact model tag on [ollama.com/library](https://ollama.com/library) before pulling. Any Mistral model in the 20–30B range can be set in `chat_config.toml` (`[llm] model`), e.g. `magistral` with `think = "false"`.
 
@@ -37,11 +37,12 @@ chmod +x setup_alienware.sh run_chat.sh
 ./setup_alienware.sh                  # or: ./setup_alienware.sh <other-ollama-model>
 ```
 The script:
+0. lists what is already installed; those steps are skipped, so it is safe to rerun;
 1. checks the NVIDIA driver (`nvidia-smi`);
 2. installs `python3-venv` and PortAudio;
 3. creates `~/chessmate_venv` with faster-whisper and the CUDA libraries;
 4. installs Ollama and pulls the model;
-5. downloads Whisper `large-v3-turbo`.
+5. downloads Whisper `large-v3`.
 
 Keep the laptop **plugged in**: on battery, the GPU slows down a lot.
 
@@ -77,7 +78,7 @@ What you see in the terminal:
 ```
 [info] LLM : mistral-small3.2:24b via http://localhost:11434
 [info] Modèle chargé sur le GPU (6.3 s)
-[info] Whisper 'large-v3-turbo' ready on cuda/float16 (4.1 s)
+[info] Whisper 'large-v3' ready on cuda/float16 (4.1 s)
 [info] Source audio : robot microphone over TCP (listening on 0.0.0.0:5005)
 [info] Robot connected from 10.42.0.23
 [info] Je t'écoute : parle en français (Ctrl+C pour quitter).
@@ -108,7 +109,7 @@ Ollama stays on `localhost`: nothing else needs to be opened.
 | `chessmate_chat/asr.py` | Whisper on the GPU, automatic CPU fallback, filter for invented sentences |
 | `chessmate_chat/llm.py` | Ollama client with streamed answers, conversation memory, rejoining long sentences |
 | `chessmate_chat/config.py` | Reads `chat_config.toml`, command-line options |
-| `chat_config.toml` | **All the settings**: models, voice detection, persona (same prompt as `chessmate_llm`) |
+| `chat_config.toml` | **All the settings**: models, voice detection, persona (based on the `chessmate_llm` prompt, but free to talk about any subject) |
 | `robot/mic_streamer.py` | Runs on the robot: sends the microphone to the laptop (standard library + `parec`) |
 | `setup_alienware.sh`, `run_chat.sh` | Install / start on the laptop |
 | `tests/` | 20 unit tests, run without GPU, microphone or Ollama: `python -m pytest tests` |

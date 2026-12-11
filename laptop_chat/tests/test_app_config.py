@@ -16,7 +16,7 @@ class Recorder(app.Terminal):
 def test_shipped_config_loads_and_cli_overrides():
     cfg = load_config(DEFAULT_CONFIG, parse_args(["--source", "text", "--model", "mistral"]))
     assert cfg["audio"]["source"] == "text" and cfg["llm"]["model"] == "mistral"
-    assert cfg["asr"]["model"] == "large-v3-turbo"
+    assert cfg["asr"]["model"] == "large-v3"
     assert "Chessmate" in cfg["llm"]["system_prompt"]
 
 

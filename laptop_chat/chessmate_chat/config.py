@@ -12,7 +12,7 @@ DEFAULTS = {
               "listen_port": 5005, "listen_while_answering": False},
     "vad": {"aggressiveness": 2, "end_silence_ms": 700, "min_utterance_ms": 400,
             "max_utterance_s": 15.0},
-    "asr": {"model": "large-v3-turbo", "device": "cuda", "compute_type": "float16",
+    "asr": {"model": "large-v3", "device": "cuda", "compute_type": "float16",
             "language": "fr", "beam_size": 5, "initial_prompt": "", "max_no_speech_prob": 0.6},
     "llm": {"host": "http://localhost:11434", "model": "mistral-small3.2:24b", "think": "auto",
             "temperature": 0.3, "num_predict": 150, "num_ctx": 4096, "keep_alive": "30m",
@@ -29,7 +29,7 @@ def parse_args(argv=None):
     p.add_argument("--config", default=DEFAULT_CONFIG, help="TOML settings file")
     p.add_argument("--source", choices=["local", "robot", "text"], help="audio source")
     p.add_argument("--model", help="Ollama model, e.g. mistral-small3.2:24b")
-    p.add_argument("--whisper-model", help="Whisper model, e.g. large-v3-turbo")
+    p.add_argument("--whisper-model", help="Whisper model, e.g. large-v3 or large-v3-turbo")
     p.add_argument("--asr-device", choices=["cuda", "cpu"], help="where Whisper runs")
     p.add_argument("--input-device", help="laptop microphone (name or index)")
     p.add_argument("--port", type=int, help="TCP port for the robot's audio")
