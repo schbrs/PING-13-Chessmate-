@@ -30,6 +30,8 @@ def test_move_words():
     assert french.move_words(b, b.parse_san("Qxf7#")) == "dame de h5 prend le pion en f7, échec et mat"
     b = chess.Board("8/4P3/8/8/8/8/k7/4K3 w - - 0 1")
     assert french.move_words(b, b.parse_san("e8=Q")) == "pion de e7 en e8, promu en dame"
+    b = board_after("e4", "e5", "Nf3", "Nc6", "d4", "exd4", "Qxd4")
+    assert french.move_words(b, b.parse_san("Nxd4")) == "cavalier de c6 prend la dame en d4"
     b = board_after("e4", "a6", "e5", "d5")
     assert french.move_words(b, b.parse_san("exd6")) == "pion de e5 prend le pion en passant, en d6"
 

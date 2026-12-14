@@ -9,6 +9,7 @@ PIECE = {chess.PAWN: "pion", chess.KNIGHT: "cavalier", chess.BISHOP: "fou",
          chess.ROOK: "tour", chess.QUEEN: "dame", chess.KING: "roi"}
 PIECE_PLURAL = {chess.PAWN: "pions", chess.KNIGHT: "cavaliers", chess.BISHOP: "fous",
                 chess.ROOK: "tours", chess.QUEEN: "dames", chess.KING: "rois"}
+ARTICLE = {chess.QUEEN: "la", chess.ROOK: "la"}          # feminine pieces; the others take "le"
 COLOR = {chess.WHITE: "Blancs", chess.BLACK: "Noirs"}
 VALUE = {chess.PAWN: 1, chess.KNIGHT: 3, chess.BISHOP: 3, chess.ROOK: 5, chess.QUEEN: 9, chess.KING: 0}
 ORDER = (chess.KING, chess.QUEEN, chess.ROOK, chess.BISHOP, chess.KNIGHT, chess.PAWN)
@@ -32,7 +33,7 @@ def move_words(board, move):
             text = f"pion de {src} prend le pion en passant, en {dst}"
         elif board.is_capture(move):
             taken = board.piece_at(move.to_square)
-            text = f"{name} de {src} prend le {PIECE[taken.piece_type]} en {dst}"
+            text = f"{name} de {src} prend {ARTICLE.get(taken.piece_type, 'le')} {PIECE[taken.piece_type]} en {dst}"
         else:
             text = f"{name} de {src} en {dst}"
         if move.promotion:
