@@ -1,7 +1,11 @@
 """Benchmark: can the LLM understand a chess position and comment it correctly?
 
+Two modes: "alone" (the LLM only gets the position) and "stockfish" (it also gets Stockfish's
+review of the move as French facts; the benchmark uses the review stored in positions_truth.json).
+
     python -m chess_game.bench                                     # commentator model of chess_config.toml
     python -m chess_game.bench --models mistral-small3.2:24b,ministral-3:8b
+    python -m chess_game.bench --modes alone,stockfish             # compare the two approaches
     python -m chess_game.bench --models ministral-3:8b --also-load mistral-small3.2:24b
                                                                    # small commentator + big conversation model
                                                                    # loaded together: does it fit in the GPU?
@@ -15,6 +19,7 @@ from datetime import datetime
 from pathlib import Path
 
 from chess_game import truth as truth_file
+from chess_game.analysis import MoveReview
 from chess_game.commentator import MODES, Commentator, LlmError, load_config, make_llm
 from chess_game.score import score_comment, score_quiz
 from chessmate_chat.llm import OllamaChat
@@ -106,7 +111,9 @@ def write_report(results, args, out_dir):
     lines = [f"# Chess commentator benchmark — {stamp}", "",
              f"Positions: {results[0]['n'] if results else 0} (`{Path(args.positions).name}`). "
              f"Correct answers: Stockfish (see `truth.py`). Raw results: `{base.with_suffix('.json').name}`.",
-             "", "Modes: **alone** = the LLM only gets the position and the move.",
+             "", "Modes: **alone** = the LLM only gets the position and the move; **stockfish** = it also gets "
+             "Stockfish's review of the move as French facts (so its quiz mostly measures whether it repeats "
+             "the facts faithfully, and the comment whether it explains them well).",
              "", "## Understanding (quiz, JSON answers)", "",
              "| Model | Mode | Valid JSON | Who is better | Move quality | Blunders found | False alarms "
              "| Suggested move legal | Suggested move good |",
@@ -176,6 +183,10 @@ def main(argv=None):
     models = [m.strip() for m in (args.models or cfg["commentator"]["model"]).split(",") if m.strip()]
     modes = [m.strip() for m in args.modes.split(",") if m.strip()]
     entries = truth_file.load(args.positions)[: args.limit]
+    stored = {(e["board"].fen(), e["move"].uci()): MoveReview(**e["truth"]) for e in entries}
+
+    def stored_review(board, move):
+        return stored[(board.fen(), move.uci())]
     admin = OllamaChat(host=cfg["ollama"]["host"])
 
     results = []
@@ -196,7 +207,8 @@ def main(argv=None):
             print(f"== {model}: skipped ({e})")
             continue
         for mode in modes:
-            commentator = Commentator(llm, cfg["commentator"]["system_prompt"], mode=mode)
+            commentator = Commentator(llm, cfg["commentator"]["system_prompt"], mode=mode,
+                                      review=stored_review if mode == "stockfish" else None)
             rows = []
             for i, entry in enumerate(entries, 1):
                 row = run_position(commentator, entry)

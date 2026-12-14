@@ -361,8 +361,9 @@ class ChessApp:
                 first = first or time.monotonic()
                 parts.append(piece)
                 self.llm_queue.put(("piece", piece))
-        except LlmError as e:
-            self.llm_queue.put(("info", f"Erreur du LLM : {e}"))
+        except Exception as e:  # noqa: BLE001 - LLM or Stockfish analysis: show it instead of failing silently
+            source = "du LLM" if isinstance(e, LlmError) else "de l'analyse"
+            self.llm_queue.put(("info", f"Erreur {source} : {e}"))
             return
         self.last_comment = "".join(parts).strip()
         end = time.monotonic()

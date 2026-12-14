@@ -1,7 +1,9 @@
 """The two LLM roles of the chess game: commentator and conversation.
 
-Approach of this branch ("alone"): the LLM only receives the position and the move,
-and must understand the game by itself. No engine analysis is given to it.
+Two modes, to compare the two approaches:
+- "alone":     the LLM only receives the position and the move, and must understand the game by itself;
+- "stockfish": it also receives Stockfish's review of the move, written as French facts (facts.py),
+               and only has to put them into words.
 """
 import copy
 import json
@@ -12,10 +14,11 @@ import tomllib
 from chessmate_chat.config import DEFAULT_CONFIG as CHAT_CONFIG, load_config as load_chat_config
 from chessmate_chat.llm import Conversation, LlmError, OllamaChat
 from chess_game import french
+from chess_game.facts import facts_text
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_CONFIG = os.path.normpath(os.path.join(HERE, "..", "chess_config.toml"))
-MODES = ("alone",)
+MODES = ("alone", "stockfish")
 
 DEFAULTS = {
     "ollama": {"host": "http://localhost:11434", "keep_alive": "30m", "timeout_s": 120.0},
@@ -24,6 +27,7 @@ DEFAULTS = {
                     "system_prompt": "Tu es Chessmate, un robot qui joue aux échecs. "
                                      "Commente le coup du joueur en français, en une phrase."},
     "game": {"level": "Débutant"},
+    "analysis": {"depth": 14},
 }
 
 QUIZ_SYSTEM = ("Tu es un analyste d'échecs précis. Tu réponds UNIQUEMENT avec un objet JSON valide, "
@@ -65,18 +69,40 @@ def position_context(board_before, move, chessmate_color):
             f"{board_before.san(move)} ({french.move_words(board_before, move)}).")
 
 
-class Commentator:
-    """Comments one move. mode 'alone': only the position and the move are given to the LLM."""
+STOCKFISH_INTRO = ("\n\nAnalyse du moteur Stockfish (fiable : appuie-toi dessus, ne la contredis pas, "
+                   "et ne cite pas de chiffres inutiles) :\n")
 
-    def __init__(self, llm, system_prompt, mode="alone"):
+
+class Commentator:
+    """Comments one move.
+
+    mode "alone":     only the position and the move are given to the LLM.
+    mode "stockfish": review(board_before, move) -> analysis.MoveReview is also given, as French facts.
+                      In the game it is a live Stockfish analysis; in the benchmark, the stored one.
+    """
+
+    def __init__(self, llm, system_prompt, mode="alone", review=None):
         if mode not in MODES:
             raise ValueError(f"unknown mode {mode!r}, expected one of {MODES}")
+        if mode == "stockfish" and review is None:
+            raise ValueError('mode "stockfish" needs a review function (Stockfish analysis)')
         self.llm = llm
         self.system_prompt = system_prompt.strip()
         self.mode = mode
+        self.review = review
+        self._cache = {}               # (fen, move) -> facts, so the comment and the quiz analyse once
+
+    def facts(self, board_before, move):
+        key = (board_before.fen(), move.uci())
+        if key not in self._cache:
+            self._cache[key] = facts_text(self.review(board_before, move), board_before, move)
+        return self._cache[key]
 
     def context(self, board_before, move, chessmate_color):
-        return position_context(board_before, move, chessmate_color)
+        text = position_context(board_before, move, chessmate_color)
+        if self.mode == "stockfish":
+            text += STOCKFISH_INTRO + self.facts(board_before, move)
+        return text
 
     def comment_messages(self, board_before, move, chessmate_color):
         return [{"role": "system", "content": self.system_prompt},

@@ -33,5 +33,8 @@ Règles :
 - Pas de listes, pas de markdown, pas d'émojis.
 """
 
+[analysis]                  # mode "stockfish": analysis of each player move, by a second Stockfish
+depth = 14                  # ~0.1-0.5 s per move on a laptop CPU; higher = more precise, slower
+
 [game]
 level = "Débutant"        # Stockfish level as opponent: Débutant, Intermédiaire, Avancé, Expert

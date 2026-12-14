@@ -6,10 +6,21 @@ You play against Stockfish in the team's game window (taken from branch `motor`)
 
 | Branch | What the LLM receives | Question it answers |
 |---|---|---|
-| `feature/chess-llm-alone` (**this one**) | the position (FEN + list of pieces), the moves played, the last move in words | Can the LLM understand and comment the game **by itself**? |
-| `feature/chess-llm-stockfish` | the same, **plus Stockfish's analysis** turned into French facts (evaluation, move quality, better move, threats, material) | Does the comment become reliable when the LLM only has to **put the engine's facts into words**? |
+| `feature/chess-llm-alone` | the position (FEN + list of pieces), the moves played, the last move in words | Can the LLM understand and comment the game **by itself**? |
+| `feature/chess-llm-stockfish` (**this one**, contains both modes) | the same, **plus Stockfish's analysis** turned into French facts (evaluation, move quality, better move, threats, material) | Does the comment become reliable when the LLM only has to **put the engine's facts into words**? |
 
-The second branch is built on top of this one, so both use the same game, the same test set and the same benchmark. Only the mode changes.
+This branch is built on top of `feature/chess-llm-alone` and keeps its mode, so a single benchmark run compares both approaches on the same test set. In the game, `--mode` chooses (default: `stockfish`).
+
+In `stockfish` mode, a **second Stockfish** analyses each of your moves (depth 14 by default, `[analysis] depth`, about 0.1–0.5 s), so the opponent's moves are never delayed. The LLM receives, under the position, facts like:
+```
+Qualité du coup joué : une gaffe (une grosse erreur qui change le cours de la partie).
+Avant le coup : la partie est équilibrée.
+Après le coup : les Blancs peuvent faire échec et mat en 1 coup.
+Le meilleur coup était : pion de g7 en g6.
+Meilleure réponse de l'adversaire maintenant : dame de h5 prend le pion en f7, échec et mat.
+Matériel après le coup : matériel égal.
+Phase de jeu : ouverture.
+```
 
 ## Two roles, two models
 
@@ -52,6 +63,7 @@ The Stockfish 19 `.exe` goes to `chess_game\bin\`, which git ignores (about 100 
 ```bash
 ./run_chess.sh --commentator-model ministral-3:8b       # small commentator (check the exact tag on ollama.com)
 ./run_chess.sh --conversation-model mistral-small3.2:24b
+./run_chess.sh --mode alone                             # approach 1: no Stockfish facts for the LLM
 ./run_chess.sh --no-llm                                 # only the game
 ```
 On Windows: same options with `.\run_chess.bat`. The comments also appear in the terminal.
@@ -69,6 +81,8 @@ For every model and every test position, the LLM gives:
    - who is better after the move;
    - quality of the move (good, inaccuracy, mistake or blunder);
    - the move that should have been played (legal? as good as Stockfish's choice?).
+
+By default the benchmark runs **both modes** (`--modes alone,stockfish`). In `stockfish` mode it uses the analysis stored in `positions_truth.json` (the same facts the game would compute, at depth 18), so it doesn't need Stockfish. There, the quiz mostly measures whether the LLM **repeats the facts faithfully**; the comment shows whether it **explains** them well.
 
 ```bash
 ./run_chess.sh bench --limit 5                                       # quick check (Windows: .\bench_chess.bat --limit 5)
@@ -105,17 +119,19 @@ python -m chess_game.truth          # recomputes positions_truth.json (needs Sto
 | `chess_game/game.py` | Game state and Stockfish opponent (from `motor`); finds Stockfish on Windows and Linux |
 | `chess_game/commentator.py` | The two roles: what the LLM is told, comment, quiz, questions about the game |
 | `chess_game/french.py` | Moves and positions in French words ("cavalier de g1 en f3"), material, game phase |
-| `chess_game/analysis.py` | Stockfish review of a move (evaluation, quality as on lichess, good moves). Here it is only used for the correct answers |
+| `chess_game/analysis.py` | Stockfish review of a move (evaluation, quality as on lichess, good moves): live in the game, stored for the benchmark |
+| `chess_game/facts.py` | That review written as French facts for the LLM (mode `stockfish`) |
 | `chess_game/score.py`, `bench.py`, `truth.py` | Scoring, benchmark, correct answers |
 | `chess_config.toml` | Models and prompts of the two roles |
 | `run_chess.sh` / `run_chess.bat`, `bench_chess.bat`, `setup_windows.bat` | Start / install |
-| `tests/test_chess.py` | 14 tests, without Ollama or GPU. One uses the real Stockfish if it is installed |
+| `tests/test_chess.py`, `tests/test_chess_stockfish.py` | 20 tests, without Ollama or GPU. Two use the real Stockfish if it is installed |
 
 ## Status
 
 - **Tested here (Windows PC, no LLM):**
   - all tests pass;
   - the game window ran with a fake LLM: the comment and the answer appeared, and Stockfish replied;
+  - in `stockfish` mode, the live analysis reached the LLM in under 0.1 s (`f3` correctly classed as an inaccuracy);
   - `setup_windows.bat` installed everything except Ollama, which isn't on that PC.
-- **Not run yet:** the benchmark with a real model, on the Alienware or on Windows. That is the next step. The two approaches are compared once both branches have been run.
+- **Not run yet:** the benchmark with a real model, on the Alienware or on Windows. That is the next step: `./run_chess.sh bench --models mistral-small3.2:24b,ministral-3:8b` gives one report with **both approaches × both models**.
 - **The comment only covers your moves.** Commenting Chessmate's own moves needs a different prompt ("explain your move").
