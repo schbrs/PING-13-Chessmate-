@@ -8,7 +8,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 VENV="${CHESSMATE_VENV:-$HOME/chessmate_venv}"
 MODEL="${1:-mistral-small3.2:24b}"
 WHISPER="${CHESSMATE_WHISPER:-large-v3}"   # must match [asr] model in chat_config.toml
-APT_PACKAGES=(python3-venv python3-dev libportaudio2 portaudio19-dev curl)
+APT_PACKAGES=(python3-venv python3-dev python3-tk libportaudio2 portaudio19-dev curl stockfish)   # python3-tk + stockfish: chess game
 
 # ---------- checks (return 0 = already installed) ----------
 have_gpu()      { command -v nvidia-smi >/dev/null && nvidia-smi >/dev/null 2>&1; }
@@ -16,7 +16,7 @@ missing_apt()   { local p; for p in "${APT_PACKAGES[@]}"; do
                       dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q "install ok installed" || echo "$p"
                   done; }
 have_venv()     { [ -x "$VENV/bin/python" ] && "$VENV/bin/python" -c \
-                      "import faster_whisper, numpy, sounddevice, webrtcvad, nvidia.cublas.lib, nvidia.cudnn.lib" 2>/dev/null; }
+                      "import chess, faster_whisper, numpy, sounddevice, webrtcvad, nvidia.cublas.lib, nvidia.cudnn.lib" 2>/dev/null; }
 have_ollama()   { command -v ollama >/dev/null; }
 ollama_up()     { curl -fsS --max-time 3 http://localhost:11434/api/version >/dev/null 2>&1; }
 have_model()    { local want="$MODEL"; [[ "$want" == *:* ]] || want="$want:latest"

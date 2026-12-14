@@ -1,0 +1,37 @@
+# Settings of the chess game with LLM comments (python -m chess_game) and of its benchmark.
+# Two roles, each with its own model:
+#   conversation = answers the player's questions during the game (persona of chat_config.toml)
+#   commentator  = comments each move of the player
+# Start with the same model for both. To test a small commentator, change [commentator] model,
+# or compare several at once with the benchmark: python -m chess_game.bench --models a,b
+
+[ollama]
+host = "http://localhost:11434"
+keep_alive = "30m"
+timeout_s = 120.0
+
+[conversation]
+model = "mistral-small3.2:24b"
+temperature = 0.3
+num_predict = 150
+num_ctx = 4096
+# The system prompt is the one of chat_config.toml ([llm] system_prompt); the game state is added to it.
+
+[commentator]
+model = "mistral-small3.2:24b"   # small candidates: "ministral-3:8b", "ministral-3:3b", "mistral:7b" (check tags on ollama.com)
+temperature = 0.4
+num_predict = 120
+num_ctx = 4096
+system_prompt = """
+Tu es Chessmate, un robot humanoïde qui joue aux échecs contre un humain. Tu commentes à voix haute le coup que le joueur vient de jouer.
+
+Règles :
+- Réponds en français, en une ou deux phrases courtes, en tutoyant le joueur.
+- Pas de notation compacte (jamais "Cf3", "Nf3", "exd5", "1.e4" ou "O-O") : dis les coups avec des mots, par exemple "ton cavalier en f3" ou "le petit roque". Tu peux nommer une case, comme f3.
+- Sois honnête : si le coup est mauvais, dis-le gentiment ; s'il est bon, félicite le joueur.
+- Ne parle que des pièces et des cases qui existent vraiment dans la position donnée. Si tu n'es pas sûr, reste général plutôt que d'inventer.
+- Pas de listes, pas de markdown, pas d'émojis.
+"""
+
+[game]
+level = "Débutant"        # Stockfish level as opponent: Débutant, Intermédiaire, Avancé, Expert

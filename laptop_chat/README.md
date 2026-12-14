@@ -4,6 +4,8 @@ You speak, Whisper writes down what you said, Mistral Small (24B) answers, and t
 **All the models run on the Alienware laptop** (Ubuntu 24.04, RTX 5090 Laptop 24 GB). The robot only sends its microphone sound.
 
 > **Setting it up for the first time?** Follow the step-by-step [TUTORIAL.md](TUTORIAL.md).
+>
+> **Chess game with LLM comments** (and its benchmark): see [CHESS.md](CHESS.md).
 
 ```
  ROBOT (booster computer .102)                 ALIENWARE LAPTOP (Ubuntu 24.04, RTX 5090 24 GB)

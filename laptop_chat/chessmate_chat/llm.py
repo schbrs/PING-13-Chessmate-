@@ -54,10 +54,33 @@ class OllamaChat:
                                          "keep_alive": self.keep_alive}) as resp:
             resp.read()
 
-    def stream(self, messages):
-        """Yield the reply text piece by piece. Raises LlmError on any problem."""
+    def unload(self, model=None):
+        """Free the GPU memory used by a model (default: this client's model)."""
+        with self._request("/api/chat", {"model": model or self.model, "messages": [], "keep_alive": 0}) as resp:
+            resp.read()
+
+    def loaded_models(self):
+        """Models currently loaded by Ollama: [{'name', 'size', 'size_vram'}] (bytes).
+
+        size_vram < size means part of the model did not fit on the GPU and runs on the CPU.
+        """
+        try:
+            with self._request("/api/ps") as resp:
+                models = json.loads(resp.read().decode("utf-8")).get("models", [])
+            return [{"name": m.get("name"), "size": m.get("size", 0), "size_vram": m.get("size_vram", 0)}
+                    for m in models]
+        except (ValueError, KeyError, TypeError, AttributeError) as e:
+            raise LlmError(f"unexpected answer from {self.host}/api/ps: {e}") from e
+
+    def stream(self, messages, fmt=None, options=None):
+        """Yield the reply text piece by piece. Raises LlmError on any problem.
+
+        fmt="json" asks Ollama for a JSON answer; options override the client's options for this call.
+        """
         payload = {"model": self.model, "messages": messages, "stream": True,
-                   "keep_alive": self.keep_alive, "options": self.options}
+                   "keep_alive": self.keep_alive, "options": {**self.options, **(options or {})}}
+        if fmt:
+            payload["format"] = fmt
         if self.think is not None:
             payload["think"] = self.think
         self.last_stats = {}

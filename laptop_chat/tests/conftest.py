@@ -17,7 +17,9 @@ class FakeOllama:
 
     def __init__(self):
         self.models = ["mistral-small3.2:24b"]
+        self.loaded = []           # what /api/ps returns
         self.reply = []
+        self.replies = None        # optional: a function(payload) -> list of reply pieces
         self.requests = []
         fake = self
 
@@ -32,6 +34,8 @@ class FakeOllama:
                 self.wfile.write(body)
 
             def do_GET(self):
+                if self.path == "/api/ps":
+                    return self._send(json.dumps({"models": fake.loaded}).encode())
                 self._send(json.dumps({"models": [{"name": m} for m in fake.models]}).encode())
 
             def do_POST(self):
@@ -39,7 +43,12 @@ class FakeOllama:
                 fake.requests.append(payload)
                 if not payload.get("stream"):
                     return self._send(b'{"done": true}')
-                lines = [r if isinstance(r, bytes) else json.dumps(r).encode() for r in fake.reply]
+                reply = fake.reply
+                if fake.replies is not None:
+                    pieces = fake.replies(payload)
+                    reply = [{"message": {"content": p}, "done": False} for p in pieces]
+                    reply.append({"message": {"content": ""}, "done": True, "eval_count": len(pieces)})
+                lines = [r if isinstance(r, bytes) else json.dumps(r).encode() for r in reply]
                 self._send(b"\n".join(lines) + b"\n", "application/x-ndjson")
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)

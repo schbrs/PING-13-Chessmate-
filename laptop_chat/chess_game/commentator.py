@@ -1,0 +1,144 @@
+"""The two LLM roles of the chess game: commentator and conversation.
+
+Approach of this branch ("alone"): the LLM only receives the position and the move,
+and must understand the game by itself. No engine analysis is given to it.
+"""
+import copy
+import json
+import os
+import re
+import tomllib
+
+from chessmate_chat.config import DEFAULT_CONFIG as CHAT_CONFIG, load_config as load_chat_config
+from chessmate_chat.llm import Conversation, LlmError, OllamaChat
+from chess_game import french
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+DEFAULT_CONFIG = os.path.normpath(os.path.join(HERE, "..", "chess_config.toml"))
+MODES = ("alone",)
+
+DEFAULTS = {
+    "ollama": {"host": "http://localhost:11434", "keep_alive": "30m", "timeout_s": 120.0},
+    "conversation": {"model": "mistral-small3.2:24b", "temperature": 0.3, "num_predict": 150, "num_ctx": 4096},
+    "commentator": {"model": "mistral-small3.2:24b", "temperature": 0.4, "num_predict": 120, "num_ctx": 4096,
+                    "system_prompt": "Tu es Chessmate, un robot qui joue aux échecs. "
+                                     "Commente le coup du joueur en français, en une phrase."},
+    "game": {"level": "Débutant"},
+}
+
+QUIZ_SYSTEM = ("Tu es un analyste d'échecs précis. Tu réponds UNIQUEMENT avec un objet JSON valide, "
+               "sans texte autour.")
+QUIZ_QUESTION = """Réponds avec cet objet JSON :
+{"avantage": "blancs" ou "noirs" ou "egal" (qui est mieux placé APRÈS le coup joué),
+ "qualite": "bon" ou "imprecision" ou "erreur" ou "gaffe" (qualité du coup joué),
+ "meilleur_coup": "le coup que le joueur aurait dû jouer, en notation anglaise standard comme Nf3 ; le coup joué lui-même s'il était le meilleur"}"""
+
+
+def load_config(path=DEFAULT_CONFIG, overrides=None):
+    cfg = copy.deepcopy(DEFAULTS)
+    if path and os.path.isfile(path):
+        with open(path, "rb") as f:
+            for section, values in tomllib.load(f).items():
+                cfg.setdefault(section, {}).update(values)
+    for (section, key), value in (overrides or {}).items():
+        if value is not None:
+            cfg[section][key] = value
+    return cfg
+
+
+def make_llm(cfg, role):
+    r, o = cfg[role], cfg["ollama"]
+    return OllamaChat(host=o["host"], model=r["model"], keep_alive=o["keep_alive"], timeout=float(o["timeout_s"]),
+                      options={"temperature": float(r["temperature"]), "num_predict": int(r["num_predict"]),
+                               "num_ctx": int(r["num_ctx"])})
+
+
+def position_context(board_before, move, chessmate_color):
+    """What the LLM is told about the game: position before the move, move list, the move itself."""
+    player = not chessmate_color
+    history = french.moves_text(board_before) or "aucun (la position ci-dessous est le point de départ)"
+    return (f"Tu joues les {french.COLOR[chessmate_color]}, le joueur joue les {french.COLOR[player]}.\n"
+            f"Coups joués avant ce coup : {history}\n"
+            f"Position avant le coup (FEN) : {board_before.fen()}\n"
+            f"Pièces avant le coup :\n{french.pieces_text(board_before)}\n"
+            f"Le joueur ({french.COLOR[board_before.turn]}) vient de jouer : "
+            f"{board_before.san(move)} ({french.move_words(board_before, move)}).")
+
+
+class Commentator:
+    """Comments one move. mode 'alone': only the position and the move are given to the LLM."""
+
+    def __init__(self, llm, system_prompt, mode="alone"):
+        if mode not in MODES:
+            raise ValueError(f"unknown mode {mode!r}, expected one of {MODES}")
+        self.llm = llm
+        self.system_prompt = system_prompt.strip()
+        self.mode = mode
+
+    def context(self, board_before, move, chessmate_color):
+        return position_context(board_before, move, chessmate_color)
+
+    def comment_messages(self, board_before, move, chessmate_color):
+        return [{"role": "system", "content": self.system_prompt},
+                {"role": "user", "content": self.context(board_before, move, chessmate_color)
+                 + "\n\nCommente ce coup pour le joueur."}]
+
+    def comment(self, board_before, move, chessmate_color):
+        """Yield the comment piece by piece (raises LlmError)."""
+        yield from self.llm.stream(self.comment_messages(board_before, move, chessmate_color))
+
+    def quiz(self, board_before, move, chessmate_color):
+        """Structured questions for the benchmark. Returns (dict or None if not valid JSON, raw text)."""
+        messages = [{"role": "system", "content": QUIZ_SYSTEM},
+                    {"role": "user", "content": self.context(board_before, move, chessmate_color)
+                     + "\n\n" + QUIZ_QUESTION}]
+        raw = "".join(self.llm.stream(messages, fmt="json", options={"temperature": 0}))
+        return parse_json(raw), raw
+
+
+def parse_json(raw):
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        match = re.search(r"\{.*\}", raw, re.S)
+        if not match:
+            return None
+        try:
+            data = json.loads(match.group(0))
+        except ValueError:
+            return None
+    return data if isinstance(data, dict) else None
+
+
+class GameChat:
+    """Conversation role: answers the player's questions, knowing the game."""
+
+    def __init__(self, llm, system_prompt=None):
+        if system_prompt is None:
+            system_prompt = load_chat_config(CHAT_CONFIG)["llm"]["system_prompt"]
+        self.llm = llm
+        self.conversation = Conversation(system_prompt.strip(), max_turns=6, timeout_s=1800)
+
+    @staticmethod
+    def game_context(board, chessmate_color, last_comment=""):
+        moves = french.moves_text(board) or "aucun"
+        text = (f"\n\nÉtat de la partie en cours (tu joues les {french.COLOR[chessmate_color]}) :\n"
+                f"Coups joués : {moves}\n"
+                f"Position actuelle (FEN) : {board.fen()}\n"
+                f"Pièces :\n{french.pieces_text(board)}\n"
+                f"Trait aux {french.COLOR[board.turn]}.")
+        if last_comment:
+            text += f"\nTon dernier commentaire : {last_comment}"
+        return text
+
+    def ask(self, question, board, chessmate_color, last_comment=""):
+        """Yield the answer piece by piece and remember the exchange (raises LlmError)."""
+        messages = self.conversation.messages(question)
+        messages[0] = {"role": "system",
+                       "content": messages[0]["content"] + self.game_context(board, chessmate_color, last_comment)}
+        parts = []
+        for piece in self.llm.stream(messages):
+            parts.append(piece)
+            yield piece
+        self.conversation.add(question, "".join(parts).strip())
+

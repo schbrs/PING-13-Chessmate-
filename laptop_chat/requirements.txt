@@ -5,4 +5,6 @@ webrtcvad-wheels>=2.0
 # CUDA libraries used by faster-whisper on the GPU (run_chat.sh puts them on LD_LIBRARY_PATH)
 nvidia-cublas-cu12
 nvidia-cudnn-cu12==9.*
+# Chess game and its benchmark (python -m chess_game)
+chess>=1.10
 pytest
