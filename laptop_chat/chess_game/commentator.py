@@ -1,4 +1,4 @@
-"""The two LLM roles of the chess game: commentator and conversation.
+"""The commentator (benchmark) and the settings shared with the game's partner (partner.py).
 
 Two modes, to compare the two approaches:
 - "alone":     the LLM only receives the position and the move, and must understand the game by itself;
@@ -17,7 +17,7 @@ from collections.abc import Callable, Iterator
 import chess
 
 from chessmate_chat.config import DEFAULT_CONFIG as CHAT_CONFIG, load_config as load_chat_config
-from chessmate_chat.llm import Conversation, LlmError, OllamaChat
+from chessmate_chat.llm import LlmError, OllamaChat
 from chess_game import french
 from chess_game.analysis import MoveReview
 from chess_game.facts import facts_text
@@ -28,7 +28,9 @@ MODES = ("alone", "stockfish")
 
 DEFAULTS: dict[str, dict] = {
     "ollama": {"host": "http://localhost:11434", "keep_alive": "30m", "timeout_s": 120.0},
-    "conversation": {"model": "mistral-small3.2:24b", "temperature": 0.3, "num_predict": 150, "num_ctx": 4096},
+    "partner": {"model": "mistral-small3.2:24b", "temperature": 0.7, "num_predict": 120, "num_ctx": 4096,
+                "rules": "Tu joues une partie d'échecs contre ton interlocuteur, comme un ami. Parle brièvement."},
+    "talk": {},
     "commentator": {"model": "mistral-small3.2:24b", "temperature": 0.4, "num_predict": 120, "num_ctx": 4096,
                     "system_prompt": "Tu es Chessmate, un robot qui joue aux échecs. "
                                      "Commente le coup du joueur en français, en une phrase."},
@@ -145,42 +147,5 @@ def parse_json(raw: str) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
-class GameChat:
-    """Conversation role: answers the player's questions, knowing the game."""
-
-    def __init__(self, llm: OllamaChat, system_prompt: str | None = None) -> None:
-        if system_prompt is None:
-            system_prompt = load_chat_config(CHAT_CONFIG)["llm"]["system_prompt"]
-        self.llm = llm
-        self.conversation = Conversation(system_prompt.strip(), max_turns=6, timeout_s=1800)
-
-    @staticmethod
-    def game_context(board: chess.Board, chessmate_color: chess.Color, last_comment: str = "") -> str:
-        moves = french.owned_moves_text(board, chessmate_color) or "aucun"
-        if board.is_game_over():
-            turn = "La partie est terminée."
-        else:
-            turn = "C'est à toi de jouer." if board.turn == chessmate_color else "C'est au joueur de jouer."
-        text = (f"\n\nÉtat de la partie en cours : tu joues les {french.COLOR[chessmate_color]}, "
-                f"le joueur (ton interlocuteur) joue les {french.COLOR[not chessmate_color]}.\n"
-                f"{french.OWNERSHIP_RULE}\n"
-                f"Coups de la partie, du premier au dernier :\n{moves}\n"
-                f"{french.last_moves_text(board, chessmate_color)}\n"
-                f"{french.owned_pieces_text(board, chessmate_color)}\n"
-                f"{turn}\n"
-                f"Position actuelle (FEN) : {board.fen()}")
-        if last_comment:
-            text += f"\nTon dernier commentaire : {last_comment}"
-        return text
-
-    def ask(self, question: str, board: chess.Board, chessmate_color: chess.Color,
-            last_comment: str = "") -> Iterator[str]:
-        messages = self.conversation.messages(question)
-        messages[0] = {"role": "system",
-                       "content": messages[0]["content"] + self.game_context(board, chessmate_color, last_comment)}
-        parts = []
-        for piece in self.llm.stream(messages):
-            parts.append(piece)
-            yield piece
-        self.conversation.add(question, "".join(parts).strip())
-
+def persona() -> str:
+    return load_chat_config(CHAT_CONFIG)["llm"]["system_prompt"]      # same persona as the voice chat

@@ -1,4 +1,4 @@
-"""python -m chess_game : play against Stockfish with Chessmate's comments."""
+"""python -m chess_game : play against Chessmate (moves by Stockfish, words by the LLM)."""
 from __future__ import annotations
 
 import argparse
@@ -7,25 +7,25 @@ import tkinter as tk
 from tkinter import messagebox
 
 from chess_game.analysis import Analyzer
-from chess_game.commentator import DEFAULT_CONFIG, MODES, Commentator, GameChat, load_config, make_llm
+from chess_game.commentator import DEFAULT_CONFIG, MODES, load_config, make_llm, persona
 from chess_game.game import StockfishEngine, find_stockfish
 from chess_game.gui import ChessApp
+from chess_game.partner import Partner, TalkPolicy
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    p = argparse.ArgumentParser(prog="chess_game", description="Chess against Stockfish, commented by Chessmate (LLM)")
+    p = argparse.ArgumentParser(prog="chess_game", description="Chess against Chessmate (Stockfish + LLM)")
     p.add_argument("--config", default=DEFAULT_CONFIG, help="chess_config.toml")
-    p.add_argument("--commentator-model", help="Ollama model that comments the moves")
-    p.add_argument("--conversation-model", help="Ollama model that answers questions")
-    p.add_argument("--mode", choices=MODES, default=MODES[-1], help="how the commentator gets the game")
-    p.add_argument("--no-llm", action="store_true", help="play without comments")
+    p.add_argument("--model", help="Ollama model of Chessmate (default: [partner] model)")
+    p.add_argument("--mode", choices=MODES, default=MODES[-1],
+                   help="stockfish: Chessmate also gets the analysis of your moves; alone: only the position")
+    p.add_argument("--no-llm", action="store_true", help="play without Chessmate talking")
     return p.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    cfg = load_config(args.config, {("commentator", "model"): args.commentator_model,
-                                    ("conversation", "model"): args.conversation_model})
+    cfg = load_config(args.config, {("partner", "model"): args.model})
     root = tk.Tk()
     root.withdraw()
     try:
@@ -34,20 +34,17 @@ def main(argv: list[str] | None = None) -> int:
         messagebox.showerror("CHESSMATE – lancement impossible", str(error), parent=root)
         root.destroy()
         return 1
-    commentator = chat = analysis_engine = None
+    partner = analysis_engine = None
     if not args.no_llm:
         review = None
         if args.mode == "stockfish":
             # A second Stockfish only for the analysis, so it never delays the opponent's moves.
             analysis_engine = StockfishEngine(find_stockfish())
             review = Analyzer(analysis_engine.engine, depth=int(cfg["analysis"]["depth"])).review
-        commentator = Commentator(make_llm(cfg, "commentator"), cfg["commentator"]["system_prompt"],
-                                  mode=args.mode, review=review)
-        chat = GameChat(make_llm(cfg, "conversation"))
-        print(f"[info] Commentateur : {cfg['commentator']['model']} (mode {args.mode}) · "
-              f"conversation : {cfg['conversation']['model']}")
+        partner = Partner(make_llm(cfg, "partner"), persona(), cfg["partner"]["rules"], mode=args.mode, review=review)
+        print(f"[info] Chessmate : {cfg['partner']['model']} (mode {args.mode})")
     try:
-        ChessApp(root, engine, commentator, chat, level=cfg["game"]["level"])
+        ChessApp(root, engine, partner, TalkPolicy.from_config(cfg["talk"]), level=cfg["game"]["level"])
     except Exception:
         engine.close()
         root.destroy()

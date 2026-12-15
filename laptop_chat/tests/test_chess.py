@@ -5,7 +5,7 @@ import pytest
 
 from chess_game import french, truth
 from chess_game.analysis import Analyzer, quality, side_better, win_percent
-from chess_game.commentator import Commentator, GameChat, load_config, make_llm, parse_json, position_context
+from chess_game.commentator import Commentator, load_config, make_llm, parse_json, position_context
 from chess_game.game import Game, StockfishEngine, find_stockfish
 from chess_game.score import score_comment, score_quiz
 from chessmate_chat.llm import OllamaChat
@@ -177,20 +177,6 @@ def test_commentator_comment_and_quiz(ollama):
 def test_parse_json_tolerates_text_around():
     assert parse_json('Voici : {"a": 1} merci') == {"a": 1}
     assert parse_json("pas de json") is None and parse_json("[1, 2]") is None
-
-
-def test_game_chat_knows_the_game(ollama):
-    ollama.answer("Tu ", "mènes.")
-    chat = GameChat(make_llm(cfg_for(ollama), "conversation"), system_prompt="PERSONA")
-    b = board_after("e4", "e5")
-    assert "".join(chat.ask("Qui gagne ?", b, chess.BLACK, "Joli !")) == "Tu mènes."
-    system = ollama.requests[-1]["messages"][0]["content"]
-    assert system.startswith("PERSONA") and "Ton dernier commentaire : Joli !" in system
-    # Chessmate plays Black: e5 is its own move, e4 the player's
-    assert "1. le joueur (Blancs) : pion de e2 en e4\n1... toi (Noirs) : pion de e7 en e5" in system
-    assert "Ton dernier coup : pion de e7 en e5." in system and "Dernier coup du joueur : pion de e2 en e4." in system
-    assert "C'est au joueur de jouer." in system and "« mon coup »" in system
-    assert chat.conversation.history[-1]["content"] == "Tu mènes."
 
 
 def test_ollama_loaded_models_and_options(ollama):

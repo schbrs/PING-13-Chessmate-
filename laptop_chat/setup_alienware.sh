@@ -132,5 +132,5 @@ echo "  Banc de test des commentaires :       ./run_chess.sh bench --limit 5"
 if [ "$MODEL" != "mistral-small3.2:24b" ]; then
     echo
     echo "Attention : vous avez choisi $MODEL. Mettez ce nom dans chat_config.toml ([llm] model)"
-    echo "et dans chess_config.toml ([conversation] et [commentator] model)."
+    echo "et dans chess_config.toml ([partner] et [commentator] model)."
 fi

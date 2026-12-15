@@ -1,21 +1,24 @@
-"""Tkinter game against Stockfish, with Chessmate's comments and questions (LLM via Ollama).
+"""Tkinter game against Chessmate: moves by Stockfish, words by the LLM (partner.py, via Ollama).
 
 The board, side panel and move handling come from the team's prototype (branch `motor`,
-CHESSMATE/chessmate.py, GPL-3.0-or-later). Added: the "Chessmate" panel under the board.
+CHESSMATE/chessmate.py, GPL-3.0-or-later). Added: the "Chessmate" panel under the board, where
+Chessmate talks when it wants (after a move, on its own move, after a silence) and answers questions.
 LLM calls run in a background thread and send their text to the window through a queue.
 """
 from __future__ import annotations
 
 import queue
+import random
 import time
 import tkinter as tk
+from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from tkinter import font, messagebox, ttk
 
 import chess
 
-from chess_game.commentator import Commentator, GameChat
 from chess_game.game import LEVELS, Game, StockfishEngine, find_stockfish
+from chess_game.partner import Partner, TalkPolicy, speak_after_own_move, speak_after_player_move
 from chessmate_chat.llm import LlmError
 
 BG = "#172a27"
@@ -33,18 +36,24 @@ UI_FONT_MONO = "DejaVu Sans Mono"  # same package, fixed width for the move hist
 
 
 class ChessApp:
-    def __init__(self, root: tk.Tk, engine: StockfishEngine, commentator: Commentator | None = None,
-                 chat: GameChat | None = None, level: str = "Débutant") -> None:
+    def __init__(self, root: tk.Tk, engine: StockfishEngine, partner: Partner | None = None,
+                 policy: TalkPolicy | None = None, level: str = "Débutant") -> None:
         self.root = root
         self.engine = engine
-        self.commentator = commentator      # None = no LLM comments
-        self.chat = chat                    # None = no questions
+        self.partner = partner              # None = Chessmate does not talk
+        self.policy = policy or TalkPolicy()
+        self.rng = random.Random()
         self.executor = ThreadPoolExecutor(max_workers=1)
         self.llm_executor = ThreadPoolExecutor(max_workers=1)
         self.llm_queue: queue.Queue[tuple[str, str]] = queue.Queue()     # (kind, text), see write_talk()
         self.llm_ready = False
-        self.comment_seq = 0
-        self.last_comment = ""
+        self.pending = 0                    # LLM jobs queued or running
+        self.turn_seq = 0                   # +1 at every move of the player and every new game
+        self.spoke_this_turn = False        # Chessmate already reacted to the player's last move
+        self.last_spoke = float("-inf")     # time.monotonic() when Chessmate last finished talking
+        self.last_activity = time.monotonic()
+        self.idle_after = self.policy.idle_delay(self.rng)
+        self.idle_asked = False
         self.future: Future[chess.Move] | None = None      # Stockfish's move being computed
         self.closed = False
         self.game = Game()
@@ -69,10 +78,11 @@ class ChessApp:
         self.build_ui()
         self.refresh()
         self.root.after(50, self.drain_llm_queue)
-        if self.commentator or self.chat:
+        if self.partner:
             self.llm_executor.submit(self.prepare_llm)
+            self.root.after(1000, self.check_idle)
         else:
-            self.say_info("Commentaires désactivés.")
+            self.say_info("Chessmate ne parle pas (--no-llm).")
 
     # ---------- interface ----------
     def build_ui(self) -> None:
@@ -249,7 +259,7 @@ class ChessApp:
         self.last_move = move
         self.selected = None
         self.refresh()
-        self.request_comment(before, move)
+        self.on_player_move(before, move)
         self.request_engine_move()
 
     def choose_promotion(self, moves: list[chess.Move]) -> chess.Move | None:
@@ -276,8 +286,10 @@ class ChessApp:
             return
         self.game = Game(chess.WHITE if self.color.get() == "Blancs" else chess.BLACK)
         self.game_id = object()
-        self.comment_seq += 1           # drop comments still waiting for the old game
-        self.last_comment = ""
+        self.turn_seq += 1              # drop remarks still waiting for the old game
+        self.player_active()
+        if self.partner:
+            self.submit(self.partner.reset)     # in the LLM thread, after any job still running
         self.play_level = self.level.get()
         self.selected = None
         self.last_move = None
@@ -310,8 +322,9 @@ class ChessApp:
         self.future = None
         try:
             move = future.result()
-            self.game.play(move)
+            before = self.game.play(move)
             self.last_move = move
+            self.on_own_move(before, move)
         except Exception as error:
             self.engine_error = True
             self.retry_button.grid()
@@ -333,69 +346,117 @@ class ChessApp:
         self.refresh()
 
     # ---------- Chessmate (LLM) ----------
+    # All LLM jobs run one after another in llm_executor; their text reaches the window through llm_queue.
+    # turn_seq changes at every move of the player and every new game, so a remark that comes too late is dropped.
     def prepare_llm(self) -> None:
-        names = []
         try:
-            for role, obj in (("commentateur", self.commentator), ("conversation", self.chat)):
-                if obj is None:
-                    continue
-                obj.llm.check_model()
-                obj.llm.warmup()
-                names.append(f"{role} : {obj.llm.model}")
+            self.partner.llm.check_model()
+            self.partner.llm.warmup()
             self.llm_ready = True
-            self.llm_queue.put(("info", "Prêt. " + " · ".join(names)))
+            self.llm_queue.put(("info", f"Chessmate est prêt ({self.partner.llm.model}, mode {self.partner.mode})."))
         except LlmError as e:
             self.llm_queue.put(("info", f"Chessmate ne peut pas parler : {e}"))
 
-    def request_comment(self, before: chess.Board, move: chess.Move) -> None:
-        if not self.commentator:
-            return
-        self.comment_seq += 1
-        seq, chessmate_color = self.comment_seq, not self.game.human_color
-        self.llm_executor.submit(self.comment_job, seq, before, move, chessmate_color)
+    def submit(self, job: Callable[..., None], *args: object) -> None:
+        self.pending += 1
 
-    def comment_job(self, seq: int, before: chess.Board, move: chess.Move,
-                    chessmate_color: chess.Color) -> None:
-        if seq != self.comment_seq or not self.llm_ready:
-            return                       # a newer move or a new game: this comment is outdated
-        t0 = time.monotonic()
-        self.llm_queue.put(("start", f"Sur {before.san(move)} : "))
-        parts, first = [], None
-        try:
-            for piece in self.commentator.comment(before, move, chessmate_color):
-                first = first or time.monotonic()
-                parts.append(piece)
-                self.llm_queue.put(("piece", piece))
-        except Exception as e:  # noqa: BLE001 - LLM or Stockfish analysis: show it instead of failing silently
-            source = "du LLM" if isinstance(e, LlmError) else "de l'analyse"
-            self.llm_queue.put(("info", f"Erreur {source} : {e}"))
+        def run() -> None:
+            try:
+                job(*args)
+            except Exception as e:  # noqa: BLE001 - show any LLM or analysis failure instead of losing it
+                self.llm_queue.put(("info", f"Erreur : {e}"))
+            finally:
+                self.pending -= 1
+        self.llm_executor.submit(run)
+
+    def player_active(self) -> None:
+        self.last_activity = time.monotonic()
+        self.idle_asked = False
+        self.idle_after = self.policy.idle_delay(self.rng)
+
+    def on_player_move(self, before: chess.Board, move: chess.Move) -> None:
+        self.turn_seq += 1
+        self.player_active()
+        if self.partner:
+            self.submit(self.player_move_job, self.turn_seq, before, move, not self.game.human_color)
+
+    def player_move_job(self, seq: int, before: chess.Board, move: chess.Move, color: chess.Color) -> None:
+        if seq != self.turn_seq or not self.llm_ready:
             return
-        self.last_comment = "".join(parts).strip()
-        end = time.monotonic()
-        self.llm_queue.put(("end", f"1er mot {(first or end) - t0:.2f} s, commentaire {end - t0:.2f} s"))
+        self.spoke_this_turn = False
+        try:
+            quality, facts = self.partner.analyse(before, move)
+        except Exception as e:  # noqa: BLE001 - Stockfish analysis failed: Chessmate can still talk without it
+            self.llm_queue.put(("info", f"Erreur de l'analyse : {e}"))
+            quality, facts = None, ""
+        since = time.monotonic() - self.last_spoke
+        if not speak_after_player_move(self.policy, before, move, quality, since, self.rng):
+            self.llm_queue.put(("debug", f"se tait après votre coup ({quality or 'qualité inconnue'})"))
+            return
+        self.spoke_this_turn = True
+        self.speak(self.partner.player_move(before, move, color, quality, facts))
+
+    def on_own_move(self, before: chess.Board, move: chess.Move) -> None:
+        if self.partner:
+            self.submit(self.own_move_job, self.turn_seq, before, move, not self.game.human_color)
+
+    def own_move_job(self, seq: int, before: chess.Board, move: chess.Move, color: chess.Color) -> None:
+        if seq != self.turn_seq or not self.llm_ready:
+            return
+        since = time.monotonic() - self.last_spoke
+        if not speak_after_own_move(self.policy, before, move, self.spoke_this_turn, since, self.rng):
+            self.llm_queue.put(("debug", "se tait sur son propre coup"))
+            return
+        self.speak(self.partner.own_move(before, move, color))
+
+    def check_idle(self) -> None:
+        if self.closed:
+            return
+        quiet = time.monotonic() - max(self.last_activity, self.last_spoke)
+        if (self.partner and self.llm_ready and not self.idle_asked and self.pending == 0
+                and self.future is None and quiet >= self.idle_after):
+            self.idle_asked = True        # once per silence: the next one waits for the player to do something
+            board = self.game.board.copy(stack=True)
+            self.submit(self.idle_job, self.turn_seq, board, not self.game.human_color, quiet)
+        self.root.after(1000, self.check_idle)
+
+    def idle_job(self, seq: int, board: chess.Board, color: chess.Color, quiet: float) -> None:
+        if seq == self.turn_seq:
+            self.speak(self.partner.start_topic(board, color, quiet))
 
     def ask(self) -> None:
         question = self.question.get().strip()
-        if not question or not self.chat:
+        if not question or not self.partner:
             return
         self.question.set("")
         if not self.llm_ready:
             self.say_info("Chessmate n'est pas encore prêt.")
             return
+        self.player_active()
         board, color = self.game.board.copy(stack=True), not self.game.human_color
         self.llm_queue.put(("you", question))
-        self.llm_executor.submit(self.ask_job, question, board, color, self.last_comment)
+        self.submit(self.ask_job, question, board, color)
 
-    def ask_job(self, question: str, board: chess.Board, color: chess.Color, last_comment: str) -> None:
+    def ask_job(self, question: str, board: chess.Board, color: chess.Color) -> None:
+        self.speak(self.partner.ask(question, board, color))
+
+    def speak(self, pieces: Iterator[str]) -> None:
         t0 = time.monotonic()
-        self.llm_queue.put(("start", ""))
+        first = None
         try:
-            for piece in self.chat.ask(question, board, color, last_comment):
+            for piece in pieces:
+                if first is None:
+                    first = time.monotonic()
+                    self.llm_queue.put(("start", ""))
                 self.llm_queue.put(("piece", piece))
         except LlmError as e:
             self.llm_queue.put(("info", f"Erreur du LLM : {e}"))
             return
-        self.llm_queue.put(("end", f"réponse {time.monotonic() - t0:.2f} s"))
+        finally:
+            self.last_spoke = time.monotonic()
+        if first is not None:
+            end = time.monotonic()
+            self.llm_queue.put(("end", f"1er mot {first - t0:.2f} s, réponse {end - t0:.2f} s"))
 
     def say_info(self, text: str) -> None:
         self.llm_queue.put(("info", text))
@@ -424,6 +485,10 @@ class ChessApp:
         elif kind == "end":
             t.insert("end", f"  ({text})", "info")
             print(f"   ({text})", flush=True)
+        elif kind == "debug":                   # terminal only: why Chessmate stayed quiet
+            print(f"[Chessmate {text}]", flush=True)
+            t.configure(state="disabled")
+            return
         elif kind == "you":
             t.insert("end", "\nVous : ", "you")
             t.insert("end", text)

@@ -1,6 +1,15 @@
-# Chess game with Chessmate's comments: can the LLM understand a game?
+# Chess game against Chessmate: a partner, not a commentator
 
-You play against Stockfish in the team's game window (taken from branch `motor`). After each of your moves, **Chessmate comments it** (LLM through Ollama), and you can **ask it questions** about the game. A **benchmark** measures, on 30 test positions, whether the LLM understands the position correctly, using Stockfish's answers as the reference.
+You play against Chessmate in the team's game window (taken from branch `motor`). Its moves are chosen by Stockfish, but presented to the LLM as its own; its words come from the LLM (through Ollama). Chessmate behaves like **a friend playing against you**:
+- it **does not talk after every move**: always after a blunder, a check, a mate, a queen or rook taken or the end of the game; after an ordinary move only sometimes (30 %), and never within 20 s of its last remark;
+- it sometimes **talks about its own move**, in the first person ("je sors mon fou…"), but not in a turn where it already reacted to yours;
+- for ordinary moves it may **talk about something else entirely**;
+- after **30 to 60 s of silence** (random), it **starts a conversation** about anything, once, then waits for you to do something;
+- you can **talk to it** at any time (text field under the board). Everything (its remarks, its questions, your answers) is in **one memory**, so it knows what it asked you.
+
+All these numbers are in `[talk]` of [chess_config.toml](chess_config.toml). When it stays quiet, the terminal says why (`[Chessmate se tait après votre coup (bon)]`).
+
+A **benchmark** measures, on 30 test positions, whether the LLM understands the position correctly, using Stockfish's answers as the reference. It uses a separate role (the commentator), which comments one move at a time.
 
 ## Two branches, two approaches
 
@@ -11,14 +20,14 @@ You play against Stockfish in the team's game window (taken from branch `motor`)
 
 This branch is built on top of `feature/chess-llm-alone` and keeps its mode, so a single benchmark run compares both approaches on the same test set. In the game, `--mode` chooses (default: `stockfish`).
 
-In `stockfish` mode, a **second Stockfish** analyses each of your moves (depth 14 by default, `[analysis] depth`, about 0.1–0.5 s), so the opponent's moves are never delayed. The LLM receives, under the position, facts like:
+In `stockfish` mode, a **second Stockfish** analyses each of your moves (depth 14 by default, `[analysis] depth`, about 0.1–0.5 s), so Chessmate's moves are never delayed. The move quality also decides whether Chessmate must react (blunder, mistake) or may (inaccuracy: 60 %). The LLM receives, under the position, facts like:
 ```
-Qualité du coup joué : une gaffe (une grosse erreur qui change le cours de la partie).
-Avant le coup : la partie est équilibrée.
-Après le coup : les Blancs peuvent faire échec et mat en 1 coup.
-Le meilleur coup était : pion de g7 en g6.
-Meilleure réponse de l'adversaire maintenant : dame de h5 prend le pion en f7, échec et mat.
-Matériel après le coup : matériel égal.
+Qualité du coup du joueur : une gaffe (une grosse erreur qui change le cours de la partie).
+Avant son coup : la partie est équilibrée.
+Après son coup : tu (Blancs) peux faire échec et mat en 1 coup.
+Le meilleur coup du joueur aurait été : pion de g7 en g6.
+Ta meilleure réponse possible maintenant (ne promets pas de la jouer) : dame de h5 prend le pion en f7, échec et mat.
+Matériel après son coup : matériel égal.
 Phase de jeu : ouverture.
 ```
 
@@ -26,8 +35,8 @@ Phase de jeu : ouverture.
 
 | Role | Does | Setting |
 |---|---|---|
-| **commentator** | comments each of your moves | `[commentator] model` in [chess_config.toml](chess_config.toml) |
-| **conversation** | answers your questions, knowing the game (persona of `chat_config.toml`) | `[conversation] model` |
+| **partner** | Chessmate in the game: reacts when it wants, talks about anything, answers you (persona of `chat_config.toml` + `[partner] rules`) | `[partner] model` in [chess_config.toml](chess_config.toml) |
+| **commentator** | the benchmark only: comments one move, answers the quiz | `[commentator] model` |
 
 **Both roles use the same model, `mistral-small3.2:24b`.** Ollama loads a model only once per name, so the two roles share one copy in GPU memory: **~15 GB, not 30**. Each role only has its own prompt and settings (temperature, answer length).
 
@@ -35,9 +44,9 @@ Phase de jeu : ouverture.
 |---|---|
 | **one 24B model for both roles (chosen)** | ~15 GB |
 | + Whisper large-v3, once the voice is added to the game | ~19–20 GB |
-| *optional test:* 24B conversation + a separate 8B commentator | ~21 GB (~25 GB with Whisper: no longer fits) |
+| *optional test:* 24B partner + a separate 8B commentator | ~21 GB (~25 GB with Whisper: no longer fits) |
 
-Giving a role a different model name is still possible (`--commentator-model`), but it loads a second model.
+Giving a role a different model name is still possible (`--model` for the game, `--models` for the benchmark), but it loads a second model.
 
 ## Install
 
@@ -56,9 +65,10 @@ Stockfish comes from the Ubuntu package (`/usr/games/stockfish`). To use another
 ### Options
 ```bash
 ./run_chess.sh --mode alone                             # approach 1: no Stockfish facts for the LLM
-./run_chess.sh --no-llm                                 # only the game
+./run_chess.sh --no-llm                                 # only the game, Chessmate silent
+./run_chess.sh --model other-model                      # another Ollama model for Chessmate
 ```
-The comments also appear in the terminal.
+Everything Chessmate says also appears in the terminal, with its timings.
 
 ## The benchmark
 
@@ -108,16 +118,17 @@ Every function, with its parameters, types and return values: [CHESS_REFERENCE.m
 
 | File | Role |
 |---|---|
-| `chess_game/__main__.py`, `gui.py` | Game window (from `motor`) + Chessmate panel (comments, questions). LLM calls run in a background thread |
+| `chess_game/__main__.py`, `gui.py` | Game window (from `motor`) + Chessmate panel. Decides when Chessmate talks (after a move, on its own move, after a silence); LLM calls run in a background thread |
+| `chess_game/partner.py` | Chessmate as a partner: the talk rules (`TalkPolicy`), what the LLM is told, one memory for everything |
 | `chess_game/game.py` | Game state and Stockfish opponent (from `motor`); finds Stockfish (`STOCKFISH_PATH`, PATH, `/usr/games`) |
-| `chess_game/commentator.py` | The two roles: what the LLM is told, comment, quiz, questions about the game |
+| `chess_game/commentator.py` | Settings of both roles, and the benchmark's commentator (comment + quiz) |
 | `chess_game/french.py` | Moves and positions in French words ("cavalier de g1 en f3"), material, game phase |
 | `chess_game/analysis.py` | Stockfish review of a move (evaluation, quality as on lichess, good moves): live in the game, stored for the benchmark |
 | `chess_game/facts.py` | That review written as French facts for the LLM (mode `stockfish`) |
 | `chess_game/score.py`, `bench.py`, `truth.py` | Scoring, benchmark, correct answers |
 | `chess_config.toml` | Models and prompts of the two roles |
 | `run_chess.sh`, `setup_alienware.sh` | Start / install |
-| `tests/test_chess.py`, `tests/test_chess_stockfish.py` | 20 tests, without Ollama or GPU. Two use the real Stockfish if it is installed |
+| `tests/test_chess.py`, `tests/test_chess_stockfish.py`, `tests/test_partner.py` | 27 tests, without Ollama or GPU. Two use the real Stockfish if it is installed |
 
 ## Status
 
@@ -126,5 +137,5 @@ Every function, with its parameters, types and return values: [CHESS_REFERENCE.m
   - the game window ran with a fake LLM: the comment and the answer appeared, and Stockfish replied;
   - in `stockfish` mode, the live analysis reached the LLM in under 0.1 s (`f3` correctly classed as an inaccuracy).
 - **Not run yet on the Alienware:** `setup_alienware.sh` with the chess packages, the game window, and the benchmark with a real model. That is the next step: `./run_chess.sh bench` gives one report comparing **both approaches** with Mistral Small 24B.
-- **The comment only covers your moves.** Commenting Chessmate's own moves needs a different prompt ("explain your move").
+- **Not tested with the real model yet:** the partner (when to talk, off-topic remarks, questions after a silence) was tested with a fake LLM and the real Stockfish. How natural it sounds with Mistral needs a live game: tune `[talk]` and `[partner] rules` from there.
 - **Chessmate owns its moves.** The moves Stockfish chooses are presented to the LLM as Chessmate's own ("toi"), the human's as "le joueur", in every prompt (comment and questions): the move list, the last move of each side, "Tes pièces" / "Pièces du joueur", and the Stockfish facts ("tu (Blancs) peux faire échec et mat"). A fixed rule tells the LLM that the player's "mon coup" means the player's move and "ton coup" means Chessmate's, and never to mention Stockfish. Same convention as Sacha's `context_builder.py`. The window also says "Chessmate réfléchit…" / "Chessmate a gagné."
