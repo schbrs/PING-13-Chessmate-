@@ -18,7 +18,9 @@ from tkinter import font, messagebox, ttk
 import chess
 
 from chess_game.game import LEVELS, Game, StockfishEngine, find_stockfish
-from chess_game.partner import Partner, TalkPolicy, speak_after_own_move, speak_after_player_move
+from chess_game.clock import CONTROLS, DEFAULT_CONTROL, ChessClock, clock_text, clock_words
+from chess_game.partner import (DEFAULT_STYLE, STYLES, Partner, TalkPolicy, speak_after_player_move,
+                                time_out_words)
 from chessmate_chat.llm import LlmError
 
 BG = "#172a27"
@@ -37,7 +39,8 @@ UI_FONT_MONO = "DejaVu Sans Mono"  # same package, fixed width for the move hist
 
 class ChessApp:
     def __init__(self, root: tk.Tk, engine: StockfishEngine, partner: Partner | None = None,
-                 policy: TalkPolicy | None = None, level: str = "Débutant") -> None:
+                 policy: TalkPolicy | None = None, level: str = "Débutant", clock: str = DEFAULT_CONTROL,
+                 style: str = DEFAULT_STYLE, move_delay_s: float = 5.0) -> None:
         self.root = root
         self.engine = engine
         self.partner = partner              # None = Chessmate does not talk
@@ -49,11 +52,13 @@ class ChessApp:
         self.llm_ready = False
         self.pending = 0                    # LLM jobs queued or running
         self.turn_seq = 0                   # +1 at every move of the player and every new game
-        self.spoke_this_turn = False        # Chessmate already reacted to the player's last move
         self.last_spoke = float("-inf")     # time.monotonic() when Chessmate last finished talking
         self.last_activity = time.monotonic()
         self.idle_after = self.policy.idle_delay(self.rng)
         self.idle_asked = False
+        self.turn_started = time.monotonic()    # when it became the player's turn
+        self.move_delay_s = move_delay_s        # Chessmate waits about this long before playing
+        self.engine_started = 0.0
         self.future: Future[chess.Move] | None = None      # Stockfish's move being computed
         self.closed = False
         self.game = Game()
@@ -62,6 +67,10 @@ class ChessApp:
         self.last_move: chess.Move | None = None
         self.engine_error = False
         self.claimed_draw = False
+        self.time_loser: chess.Color | None = None     # who ran out of time
+        self.control = tk.StringVar(value=clock if clock in CONTROLS else DEFAULT_CONTROL)
+        self.clock: ChessClock | None = ChessClock.from_control(self.control.get())
+        self.style = tk.StringVar(value=style if style in STYLES else DEFAULT_STYLE)
         self.status = tk.StringVar(value="À vous de jouer.")
         self.color = tk.StringVar(value="Blancs")
         self.level = tk.StringVar(value=level if level in LEVELS else "Débutant")
@@ -75,9 +84,14 @@ class ChessApp:
         self.root.protocol("WM_DELETE_WINDOW", self.close)
         families = {name.casefold(): name for name in font.families(root)}
         self.piece_font = next((families[name] for name in ("dejavu sans", "noto sans symbols 2") if name in families), "TkDefaultFont")
+        if self.partner:
+            self.partner.level = self.play_level
+            self.partner.style = self.style.get()
+            self.partner.clock = self.clock_sentence
         self.build_ui()
         self.refresh()
         self.root.after(50, self.drain_llm_queue)
+        self.root.after(100, self.tick)
         if self.partner:
             self.llm_executor.submit(self.prepare_llm)
             self.root.after(1000, self.check_idle)
@@ -90,8 +104,14 @@ class ChessApp:
         frame.pack(fill="both", expand=True)
         header = tk.Frame(frame, bg=BG)
         header.pack(fill="x", pady=(0, 12))
+        clocks = tk.Frame(header, bg=BG)            # the two clocks, top right
+        clocks.pack(side="right", anchor="n")
+        self.bot_clock = tk.Label(clocks, font=(UI_FONT_MONO, 16, "bold"), width=17, anchor="e", padx=8, pady=2)
+        self.bot_clock.pack(anchor="e", pady=(0, 4))
+        self.you_clock = tk.Label(clocks, font=(UI_FONT_MONO, 16, "bold"), width=17, anchor="e", padx=8, pady=2)
+        self.you_clock.pack(anchor="e")
         tk.Label(header, text="CHESSMATE", font=(UI_FONT, 23, "bold"), fg=TEXT, bg=BG).pack(anchor="w")
-        tk.Label(header, text="Jouer contre Chessmate, qui commente la partie", font=(UI_FONT, 11),
+        tk.Label(header, text="Une partie d'échecs avec Chessmate", font=(UI_FONT, 11),
                  fg=MUTED, bg=BG).pack(anchor="w")
         main = tk.Frame(frame, bg=BG)
         main.pack(fill="both", expand=True)
@@ -106,7 +126,7 @@ class ChessApp:
         self.sidebar.grid(row=0, column=1, sticky="nsew")
         self.sidebar.grid_propagate(False)
         self.sidebar.columnconfigure(0, weight=1)
-        self.sidebar.rowconfigure(10, weight=1)
+        self.sidebar.rowconfigure(14, weight=1)
         self.status_label = tk.Label(self.sidebar, textvariable=self.status, fg=TEXT, bg=PANEL,
                                      font=(UI_FONT, 15, "bold"), wraplength=225, justify="left", anchor="w")
         self.status_label.grid(row=0, column=0, sticky="ew", pady=(0, 14))
@@ -114,21 +134,28 @@ class ChessApp:
                  justify="left").grid(row=1, column=0, sticky="w", pady=(0, 14))
         tk.Label(self.sidebar, text="Votre couleur", fg=TEXT, bg=PANEL, font=(UI_FONT, 10, "bold")).grid(row=2, column=0, sticky="w")
         self.color_box = ttk.Combobox(self.sidebar, state="readonly", textvariable=self.color, values=("Blancs", "Noirs"))
-        self.color_box.grid(row=3, column=0, sticky="ew", pady=(4, 12))
+        self.color_box.grid(row=3, column=0, sticky="ew", pady=(4, 8))
         tk.Label(self.sidebar, text="Difficulté", fg=TEXT, bg=PANEL, font=(UI_FONT, 10, "bold")).grid(row=4, column=0, sticky="w")
         self.level_box = ttk.Combobox(self.sidebar, state="readonly", textvariable=self.level, values=tuple(LEVELS))
-        self.level_box.grid(row=5, column=0, sticky="ew", pady=(4, 12))
+        self.level_box.grid(row=5, column=0, sticky="ew", pady=(4, 8))
+        tk.Label(self.sidebar, text="Cadence", fg=TEXT, bg=PANEL, font=(UI_FONT, 10, "bold")).grid(row=6, column=0, sticky="w")
+        self.control_box = ttk.Combobox(self.sidebar, state="readonly", textvariable=self.control, values=tuple(CONTROLS))
+        self.control_box.grid(row=7, column=0, sticky="ew", pady=(4, 8))
+        tk.Label(self.sidebar, text="Analyse de Chessmate", fg=TEXT, bg=PANEL, font=(UI_FONT, 10, "bold")).grid(row=8, column=0, sticky="w")
+        self.style_box = ttk.Combobox(self.sidebar, state="readonly", textvariable=self.style, values=tuple(STYLES))
+        self.style_box.grid(row=9, column=0, sticky="ew", pady=(4, 12))
+        self.style_box.bind("<<ComboboxSelected>>", lambda _e: self.change_style())
         self.new_button = tk.Button(self.sidebar, text="Nouvelle partie", bg=ACCENT, fg=BG, activebackground="#c9dfc6",
                                     relief="flat", font=(UI_FONT, 11, "bold"), pady=8, command=self.new_game)
-        self.new_button.grid(row=6, column=0, sticky="ew", pady=(0, 10))
+        self.new_button.grid(row=10, column=0, sticky="ew", pady=(0, 10))
         self.draw_button = ttk.Button(self.sidebar, text="Réclamer la nulle", command=self.claim_draw, state="disabled")
-        self.draw_button.grid(row=7, column=0, sticky="ew", pady=(0, 10))
+        self.draw_button.grid(row=11, column=0, sticky="ew", pady=(0, 10))
         self.retry_button = ttk.Button(self.sidebar, text="Réessayer le moteur", command=self.retry_engine)
-        self.retry_button.grid(row=8, column=0, sticky="ew", pady=(0, 10))
+        self.retry_button.grid(row=12, column=0, sticky="ew", pady=(0, 10))
         self.retry_button.grid_remove()
-        tk.Label(self.sidebar, text="Historique des coups", bg=PANEL, fg=TEXT, font=(UI_FONT, 10, "bold")).grid(row=9, column=0, sticky="w", pady=(2, 6))
+        tk.Label(self.sidebar, text="Historique des coups", bg=PANEL, fg=TEXT, font=(UI_FONT, 10, "bold")).grid(row=13, column=0, sticky="w", pady=(2, 6))
         history_frame = tk.Frame(self.sidebar, bg=PANEL)
-        history_frame.grid(row=10, column=0, sticky="nsew")
+        history_frame.grid(row=14, column=0, sticky="nsew")
         scrollbar = ttk.Scrollbar(history_frame)
         scrollbar.pack(side="right", fill="y")
         self.history = tk.Listbox(history_frame, bg=BG, fg=TEXT, relief="flat", highlightthickness=0, borderwidth=0,
@@ -210,11 +237,16 @@ class ChessApp:
             self.history.insert("end", f"{index // 2 + 1:>3}. {white:<8} {black}")
         if self.game.history:
             self.history.see("end")
-        ongoing = self.game.outcome() is None and not self.claimed_draw
+        ongoing = not self.game_over()
+        if not ongoing and self.clock:
+            self.clock.stop(time.monotonic())
         claimable = ongoing and self.game.human_turn and self.future is None and self.game.board.can_claim_draw()
         self.draw_button.config(state="normal" if claimable else "disabled")
         self.new_button.config(state="disabled" if self.future is not None else "normal")
-        if self.claimed_draw:
+        if self.time_loser is not None:
+            self.status.set("Temps écoulé : " + ("Chessmate a gagné." if self.time_loser == self.game.human_color
+                                                 else "vous avez gagné !"))
+        elif self.claimed_draw:
             self.status.set("Partie nulle réclamée.")
         elif self.game.outcome() is not None:
             outcome = self.game.outcome()
@@ -233,7 +265,7 @@ class ChessApp:
 
     # ---------- moves ----------
     def click_board(self, event: tk.Event) -> None:
-        if self.future is not None or not self.game.human_turn or self.game.outcome() or self.claimed_draw or self.engine_error:
+        if self.future is not None or not self.game.human_turn or self.game_over() or self.engine_error:
             return
         col = (event.x - self.origin_x) // self.square_size
         row = (event.y - self.origin_y) // self.square_size
@@ -256,6 +288,8 @@ class ChessApp:
         if move is None:
             return
         before = self.game.play(move)
+        if self.clock:
+            self.clock.moved(self.game.human_color, time.monotonic())
         self.last_move = move
         self.selected = None
         self.refresh()
@@ -291,6 +325,11 @@ class ChessApp:
         if self.partner:
             self.submit(self.partner.reset)     # in the LLM thread, after any job still running
         self.play_level = self.level.get()
+        self.clock = ChessClock.from_control(self.control.get())
+        self.time_loser = None
+        self.turn_started = time.monotonic()
+        if self.partner:
+            self.partner.level = self.play_level      # the tone follows the level
         self.selected = None
         self.last_move = None
         self.claimed_draw = False
@@ -301,13 +340,14 @@ class ChessApp:
         self.request_engine_move()
 
     def claim_draw(self) -> None:
-        if self.game.human_turn and self.future is None and self.game.board.can_claim_draw() and not self.game.outcome():
+        if self.game.human_turn and self.future is None and self.game.board.can_claim_draw() and not self.game_over():
             self.claimed_draw = True
             self.refresh()
 
     def request_engine_move(self) -> None:
-        if self.future is not None or self.game.human_turn or self.game.outcome() or self.claimed_draw or self.closed:
+        if self.future is not None or self.game.human_turn or self.game_over() or self.closed:
             return
+        self.engine_started = time.monotonic()
         self.future = self.executor.submit(self.engine.best_move, self.game.board.copy(stack=True), self.play_level, self.game_id)
         self.refresh()
         self.root.after(70, self.poll_engine)
@@ -315,15 +355,21 @@ class ChessApp:
     def poll_engine(self) -> None:
         if self.closed or self.future is None:
             return
-        if not self.future.done():
+        if not self.future.done() or time.monotonic() - self.engine_started < self.move_delay():
             self.root.after(70, self.poll_engine)
             return
         future = self.future
         self.future = None
+        if self.time_loser is not None:
+            self.refresh()
+            return                          # the game ended on time while Chessmate was thinking
         try:
             move = future.result()
             before = self.game.play(move)
+            if self.clock:
+                self.clock.moved(not self.game.human_color, time.monotonic())
             self.last_move = move
+            self.turn_started = time.monotonic()
             self.on_own_move(before, move)
         except Exception as error:
             self.engine_error = True
@@ -344,6 +390,57 @@ class ChessApp:
         self.retry_button.grid_remove()
         self.request_engine_move()
         self.refresh()
+
+    def game_over(self) -> bool:
+        return self.game.outcome() is not None or self.claimed_draw or self.time_loser is not None
+
+    def move_delay(self) -> float:
+        if self.clock is None:
+            return self.move_delay_s
+        # with a short time control, a fixed 5 s per move would lose on time: keep to 1/30 of what is left
+        return min(self.move_delay_s, self.clock.left(not self.game.human_color, time.monotonic()) / 30)
+
+    # ---------- clocks ----------
+    def tick(self) -> None:
+        if self.closed:
+            return
+        now = time.monotonic()
+        me, bot = self.game.human_color, not self.game.human_color
+        for label, color, name in ((self.you_clock, me, "Vous"), (self.bot_clock, bot, "Chessmate")):
+            shown = clock_text(self.clock.left(color, now)) if self.clock else "—"
+            active = self.clock is not None and self.clock.running == color
+            low = self.clock is not None and self.clock.left(color, now) < 30
+            label.config(text=f"{name}  {shown}", bg=ACCENT if active else PANEL,
+                         fg=("#8b1e1e" if low else BG) if active else (TEXT if not low else "#e08080"))
+        if self.clock and self.time_loser is None and not self.game_over():
+            loser = self.clock.flagged(now)
+            if loser is not None:
+                self.time_loser = loser
+                self.clock.stop(now)
+                self.selected = None
+                self.refresh()
+                if self.partner and self.llm_ready:
+                    self.turn_seq += 1
+                    self.submit(self.time_out_job, self.turn_seq, self.game.board.copy(stack=True), loser,
+                                not self.game.human_color)
+        self.root.after(100, self.tick)
+
+    def clock_sentence(self) -> str:
+        if self.clock is None:
+            return ""
+        now = time.monotonic()
+        me, player = not self.game.human_color, self.game.human_color
+        return (f"Pendule : il te reste {clock_words(self.clock.left(me, now))}, "
+                f"il reste {clock_words(self.clock.left(player, now))} au joueur.")
+
+    def time_out_job(self, seq: int, board: chess.Board, loser: chess.Color, color: chess.Color) -> None:
+        if seq == self.turn_seq:
+            self.speak(self.partner.time_out(board, loser, color))
+
+    def change_style(self) -> None:
+        if self.partner:
+            self.partner.style = self.style.get()      # takes effect from the next move
+        self.say_info(f"Analyse : {self.style.get()}.")
 
     # ---------- Chessmate (LLM) ----------
     # All LLM jobs run one after another in llm_executor; their text reaches the window through llm_queue.
@@ -383,41 +480,37 @@ class ChessApp:
     def player_move_job(self, seq: int, before: chess.Board, move: chess.Move, color: chess.Color) -> None:
         if seq != self.turn_seq or not self.llm_ready:
             return
-        self.spoke_this_turn = False
         try:
             quality, facts = self.partner.analyse(before, move)
         except Exception as e:  # noqa: BLE001 - Stockfish analysis failed: Chessmate can still talk without it
             self.llm_queue.put(("info", f"Erreur de l'analyse : {e}"))
             quality, facts = None, ""
         since = time.monotonic() - self.last_spoke
-        if not speak_after_player_move(self.policy, before, move, quality, since, self.rng):
+        if not speak_after_player_move(self.policy, self.partner.current_style(), before, move, quality, since, self.rng):
             self.llm_queue.put(("debug", f"se tait après votre coup ({quality or 'qualité inconnue'})"))
             return
-        self.spoke_this_turn = True
         self.speak(self.partner.player_move(before, move, color, quality, facts))
 
     def on_own_move(self, before: chess.Board, move: chess.Move) -> None:
-        if self.partner:
+        if self.partner and self.game.board.is_game_over():      # Chessmate only plays; it talks if its move ends the game
             self.submit(self.own_move_job, self.turn_seq, before, move, not self.game.human_color)
 
     def own_move_job(self, seq: int, before: chess.Board, move: chess.Move, color: chess.Color) -> None:
-        if seq != self.turn_seq or not self.llm_ready:
-            return
-        since = time.monotonic() - self.last_spoke
-        if not speak_after_own_move(self.policy, before, move, self.spoke_this_turn, since, self.rng):
-            self.llm_queue.put(("debug", "se tait sur son propre coup"))
-            return
-        self.speak(self.partner.own_move(before, move, color))
+        if seq == self.turn_seq and self.llm_ready:
+            self.speak(self.partner.own_move_ends_game(before, move, color))
 
     def check_idle(self) -> None:
         if self.closed:
             return
-        quiet = time.monotonic() - max(self.last_activity, self.last_spoke)
-        if (self.partner and self.llm_ready and not self.idle_asked and self.pending == 0
-                and self.future is None and quiet >= self.idle_after):
+        quiet = time.monotonic() - max(self.last_activity, self.last_spoke, self.turn_started)
+        if (self.partner and self.llm_ready and not self.idle_asked and self.pending == 0 and self.future is None
+                and self.game.human_turn and not self.game_over() and quiet >= self.idle_after):
             self.idle_asked = True        # once per silence: the next one waits for the player to do something
-            board = self.game.board.copy(stack=True)
-            self.submit(self.idle_job, self.turn_seq, board, not self.game.human_color, quiet)
+            if self.rng.random() < self.policy.idle_chance:
+                board = self.game.board.copy(stack=True)
+                self.submit(self.idle_job, self.turn_seq, board, not self.game.human_color, quiet)
+            else:
+                self.llm_queue.put(("debug", "laisse le joueur réfléchir en silence"))
         self.root.after(1000, self.check_idle)
 
     def idle_job(self, seq: int, board: chess.Board, color: chess.Color, quiet: float) -> None:
@@ -435,10 +528,11 @@ class ChessApp:
         self.player_active()
         board, color = self.game.board.copy(stack=True), not self.game.human_color
         self.llm_queue.put(("you", question))
-        self.submit(self.ask_job, question, board, color)
+        status = time_out_words(self.time_loser, color) if self.time_loser is not None else ""
+        self.submit(self.ask_job, question, board, color, status)
 
-    def ask_job(self, question: str, board: chess.Board, color: chess.Color) -> None:
-        self.speak(self.partner.ask(question, board, color))
+    def ask_job(self, question: str, board: chess.Board, color: chess.Color, status: str) -> None:
+        self.speak(self.partner.ask(question, board, color, status))
 
     def speak(self, pieces: Iterator[str]) -> None:
         t0 = time.monotonic()

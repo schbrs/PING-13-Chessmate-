@@ -1,13 +1,20 @@
 # Chess game against Chessmate: a partner, not a commentator
 
 You play against Chessmate in the team's game window (taken from branch `motor`). Its moves are chosen by Stockfish, but presented to the LLM as its own; its words come from the LLM (through Ollama). Chessmate behaves like **a friend playing against you**:
-- it **does not talk after every move**: always after a blunder, a check, a mate, a queen or rook taken or the end of the game; after an ordinary move only sometimes (30 %), and never within 20 s of its last remark;
-- it sometimes **talks about its own move**, in the first person ("je sors mon fou…"), but not in a turn where it already reacted to yours;
-- for ordinary moves it may **talk about something else entirely**;
-- after **30 to 60 s of silence** (random), it **starts a conversation** about anything, once, then waits for you to do something;
+- it **just plays its moves**, after about 5 s (`[game] move_delay_s`; less with a short time control, so it never loses on time). It does not comment them, except one sentence if its move ends the game;
+- it **does not talk after every move of yours** (see the analysis modes below), and for ordinary moves it may **talk about something else entirely**;
+- **while you think** and nobody says anything for 30 to 60 s (random), it **sometimes** (70 %) asks a small question about anything, once, then waits for you to do something;
 - you can **talk to it** at any time (text field under the board). Everything (its remarks, its questions, your answers) is in **one memory**, so it knows what it asked you.
 
-All these numbers are in `[talk]` of [chess_config.toml](chess_config.toml). When it stays quiet, the terminal says why (`[Chessmate se tait après votre coup (bon)]`).
+**In the window** (sidebar), all changeable during the game unless noted:
+
+| Setting | Choices | Effect |
+|---|---|---|
+| **Difficulté** (next game) | Débutant, Intermédiaire, Avancé, Expert | Stockfish's strength **and Chessmate's tone**: *Débutant* patient, encouraging, simple words; *Intermédiaire* friendly, common chess terms; *Avancé* technical, as an equal; *Expert* concise, technical, competitive |
+| **Cadence** (next game) | Sans pendule, 3 min + 2 s, 5 min, 10 min, 15 min + 10 s, 30 min | two live clocks top right (the running one is highlighted, red under 30 s). A clock starts after the first move; the increment is added after each move; **out of time = game lost**. Chessmate knows the clocks and can mention them |
+| **Analyse de Chessmate** (at once) | Partenaire, Coach, Analyste | *Partenaire*: always reacts to a blunder, mistake, check, mate, big capture or the end; after an ordinary move only sometimes (30 %, never within 20 s of its last remark). *Coach*: more often (60 %), explains why a move is good or bad, and the better move after a mistake. *Analyste*: after **every** move, 3–4 sentences with deeper facts (other good moves, likely continuation) |
+
+The numbers are in `[talk]` and `[game]` of [chess_config.toml](chess_config.toml). When it stays quiet, the terminal says why (`[Chessmate se tait après votre coup (bon)]`).
 
 A **benchmark** measures, on 30 test positions, whether the LLM understands the position correctly, using Stockfish's answers as the reference. It uses a separate role (the commentator), which comments one move at a time.
 
@@ -118,8 +125,9 @@ Every function, with its parameters, types and return values: [CHESS_REFERENCE.m
 
 | File | Role |
 |---|---|
-| `chess_game/__main__.py`, `gui.py` | Game window (from `motor`) + Chessmate panel. Decides when Chessmate talks (after a move, on its own move, after a silence); LLM calls run in a background thread |
-| `chess_game/partner.py` | Chessmate as a partner: the talk rules (`TalkPolicy`), what the LLM is told, one memory for everything |
+| `chess_game/__main__.py`, `gui.py` | Game window (from `motor`) + Chessmate panel, clocks, move delay. Decides when Chessmate talks (after your move, after a silence, at the end); LLM calls run in a background thread |
+| `chess_game/partner.py` | Chessmate as a partner: the talk rules (`TalkPolicy`), the analysis modes (`STYLES`), the tone per level (`TONES`), what the LLM is told, one memory for everything |
+| `chess_game/clock.py` | The chess clock (`ChessClock`) and the time controls (`CONTROLS`) |
 | `chess_game/game.py` | Game state and Stockfish opponent (from `motor`); finds Stockfish (`STOCKFISH_PATH`, PATH, `/usr/games`) |
 | `chess_game/commentator.py` | Settings of both roles, and the benchmark's commentator (comment + quiz) |
 | `chess_game/french.py` | Moves and positions in French words ("cavalier de g1 en f3"), material, game phase |
@@ -128,7 +136,7 @@ Every function, with its parameters, types and return values: [CHESS_REFERENCE.m
 | `chess_game/score.py`, `bench.py`, `truth.py` | Scoring, benchmark, correct answers |
 | `chess_config.toml` | Models and prompts of the two roles |
 | `run_chess.sh`, `setup_alienware.sh` | Start / install |
-| `tests/test_chess.py`, `tests/test_chess_stockfish.py`, `tests/test_partner.py` | 27 tests, without Ollama or GPU. Two use the real Stockfish if it is installed |
+| `tests/test_chess.py`, `tests/test_chess_stockfish.py`, `tests/test_partner.py` | 34 tests, without Ollama or GPU. Two use the real Stockfish if it is installed |
 
 ## Status
 
@@ -137,5 +145,5 @@ Every function, with its parameters, types and return values: [CHESS_REFERENCE.m
   - the game window ran with a fake LLM: the comment and the answer appeared, and Stockfish replied;
   - in `stockfish` mode, the live analysis reached the LLM in under 0.1 s (`f3` correctly classed as an inaccuracy).
 - **Not run yet on the Alienware:** `setup_alienware.sh` with the chess packages, the game window, and the benchmark with a real model. That is the next step: `./run_chess.sh bench` gives one report comparing **both approaches** with Mistral Small 24B.
-- **Not tested with the real model yet:** the partner (when to talk, off-topic remarks, questions after a silence) was tested with a fake LLM and the real Stockfish. How natural it sounds with Mistral needs a live game: tune `[talk]` and `[partner] rules` from there.
+- **Not tested with the real model yet:** the partner (when to talk, off-topic remarks, questions while you think, analysis modes, tones, clocks) was tested with a fake LLM and the real Stockfish. How natural it sounds with Mistral needs a live game: tune `[talk]` and `[partner] rules` from there.
 - **Chessmate owns its moves.** The moves Stockfish chooses are presented to the LLM as Chessmate's own ("toi"), the human's as "le joueur", in every prompt (comment and questions): the move list, the last move of each side, "Tes pièces" / "Pièces du joueur", and the Stockfish facts ("tu (Blancs) peux faire échec et mat"). A fixed rule tells the LLM that the player's "mon coup" means the player's move and "ton coup" means Chessmate's, and never to mention Stockfish. Same convention as Sacha's `context_builder.py`. The window also says "Chessmate réfléchit…" / "Chessmate a gagné."

@@ -69,3 +69,27 @@ def facts_text(review: MoveReview, board_before: chess.Board, move: chess.Move) 
     lines.append(f"Matériel après son coup : {french.material_words(after, me)}.")
     lines.append(f"Phase de jeu : {french.phase(after)}.")
     return "\n".join(lines)
+
+
+# Extra facts for the "Analyste" mode: the other good moves, and the likely continuation with who plays what.
+def deep_facts_text(review: MoveReview, board_before: chess.Board, move: chess.Move) -> str:
+    lines = []
+    if review.quality in ("meilleur", "bon") and review.best_uci != move.uci():
+        best = chess.Move.from_uci(review.best_uci)
+        lines.append(f"Le coup le plus précis aurait été : {french.move_words(board_before, best)}.")
+    others = [san for san in review.good_moves if san != review.move_san]
+    if others:
+        words = [french.move_words(board_before, board_before.parse_san(san)) for san in others]
+        label = "Autres bons coups qu'il avait" if review.move_san in review.good_moves else "Les bons coups étaient"
+        lines.append(f"{label} : " + " ; ".join(words) + ".")
+    if review.pv_after:
+        line = board_before.copy(stack=False)
+        line.push(move)
+        steps = []
+        for san in review.pv_after:
+            who = "tu joues" if line.turn != board_before.turn else "le joueur joue"
+            played = line.parse_san(san)
+            steps.append(f"{who} {french.move_words(line, played)}")
+            line.push(played)
+        lines.append("Suite probable (si chacun joue au mieux) : " + ", puis ".join(steps) + ".")
+    return "\n".join(lines)

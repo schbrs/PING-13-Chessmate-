@@ -34,7 +34,7 @@ DEFAULTS: dict[str, dict] = {
     "commentator": {"model": "mistral-small3.2:24b", "temperature": 0.4, "num_predict": 120, "num_ctx": 4096,
                     "system_prompt": "Tu es Chessmate, un robot qui joue aux échecs. "
                                      "Commente le coup du joueur en français, en une phrase."},
-    "game": {"level": "Débutant"},
+    "game": {"level": "Débutant", "clock": "10 min", "analysis_style": "Partenaire", "move_delay_s": 5.0},
     "analysis": {"depth": 14},
 }
 

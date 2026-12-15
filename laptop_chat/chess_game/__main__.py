@@ -44,7 +44,9 @@ def main(argv: list[str] | None = None) -> int:
         partner = Partner(make_llm(cfg, "partner"), persona(), cfg["partner"]["rules"], mode=args.mode, review=review)
         print(f"[info] Chessmate : {cfg['partner']['model']} (mode {args.mode})")
     try:
-        ChessApp(root, engine, partner, TalkPolicy.from_config(cfg["talk"]), level=cfg["game"]["level"])
+        g = cfg["game"]
+        ChessApp(root, engine, partner, TalkPolicy.from_config(cfg["talk"]), level=g["level"], clock=g["clock"],
+                 style=g["analysis_style"], move_delay_s=float(g["move_delay_s"]))
     except Exception:
         engine.close()
         root.destroy()
