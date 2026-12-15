@@ -3,6 +3,8 @@
 Move quality uses the same idea as lichess: how much the player's chances of winning
 dropped. Chances come from the evaluation in centipawns (100 = one pawn).
 """
+from __future__ import annotations
+
 import math
 from dataclasses import asdict, dataclass, field
 
@@ -15,23 +17,20 @@ THRESHOLDS = ((15, "gaffe"), (10, "erreur"), (5, "imprécision"))
 GOOD_MOVE_MARGIN = 3.0    # a move within 3 points of the best one also counts as a good suggestion
 
 
-def win_percent(cp):
-    """Chances of winning (0-100) for the side with this evaluation, as on lichess."""
+def win_percent(cp: float) -> float:
     cp = max(-MATE_CP, min(MATE_CP, cp))
     return 50 + 50 * (2 / (1 + math.exp(-0.00368208 * cp)) - 1)
 
 
-def score_cp(pov_score, color):
-    """Evaluation in centipawns from `color`'s point of view; mates become +-10000."""
+def score_cp(pov_score: chess.engine.PovScore, color: chess.Color) -> int:
     return pov_score.pov(color).score(mate_score=MATE_CP)
 
 
-def mate_in(pov_score, color):
-    """Moves to mate from `color`'s point of view (>0 they mate, <0 they get mated), or None."""
+def mate_in(pov_score: chess.engine.PovScore, color: chess.Color) -> int | None:
     return pov_score.pov(color).mate()
 
 
-def quality(loss, played_is_best):
+def quality(loss: float, played_is_best: bool) -> str:
     if played_is_best:
         return "meilleur"
     for limit, label in THRESHOLDS:
@@ -40,8 +39,7 @@ def quality(loss, played_is_best):
     return "bon"
 
 
-def side_better(white_cp):
-    """'blancs', 'noirs' or 'egal' from White's evaluation (60/40 chances band)."""
+def side_better(white_cp: int) -> str:
     w = win_percent(white_cp)
     return "blancs" if w >= 60 else "noirs" if w <= 40 else "egal"
 
@@ -57,26 +55,26 @@ class MoveReview:
     mate_after: int | None
     best_uci: str
     best_san: str
-    good_moves: list = field(default_factory=list)   # SAN of moves as good as the best one
+    good_moves: list[str] = field(default_factory=list)   # SAN of moves as good as the best one
     loss: float = 0.0               # drop of the player's winning chances, points
     quality: str = "bon"            # meilleur / bon / imprécision / erreur / gaffe
     reply_san: str = ""             # opponent's best answer after the move ("" if game over)
-    pv_after: list = field(default_factory=list)      # SAN, a few moves of the best line after the move
+    pv_after: list[str] = field(default_factory=list)      # SAN, a few moves of the best line after the move
     better: str = "egal"            # who is better after the move: blancs / noirs / egal
 
-    def to_dict(self):
+    def to_dict(self) -> dict:
         return asdict(self)
 
 
 class Analyzer:
     """Wraps a python-chess engine (StockfishEngine.engine) to review moves."""
 
-    def __init__(self, engine, depth=16, multipv=3):
+    def __init__(self, engine: chess.engine.SimpleEngine, depth: int = 16, multipv: int = 3) -> None:
         self.engine = engine
         self.depth = depth
         self.multipv = multipv
 
-    def review(self, board_before, move):
+    def review(self, board_before: chess.Board, move: chess.Move) -> MoveReview:
         mover = board_before.turn
         limit = chess.engine.Limit(depth=self.depth)
         infos = self.engine.analyse(board_before, limit, multipv=self.multipv)
@@ -117,7 +115,7 @@ class Analyzer:
             better=side_better(after_white))
 
     @staticmethod
-    def _san_line(board, moves):
+    def _san_line(board: chess.Board, moves: list[chess.Move]) -> list[str]:
         b = board.copy(stack=False)
         out = []
         for m in moves:

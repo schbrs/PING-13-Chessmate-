@@ -1,9 +1,13 @@
 """Ollama client (standard library only) with streamed replies, and the conversation memory."""
+from __future__ import annotations
+
 import json
 import time
 import urllib.error
 import urllib.request
 from collections import deque
+from collections.abc import Iterator
+from http.client import HTTPResponse
 
 
 class LlmError(RuntimeError):
@@ -11,17 +15,18 @@ class LlmError(RuntimeError):
 
 
 class OllamaChat:
-    def __init__(self, host="http://localhost:11434", model="mistral-small3.2:24b",
-                 options=None, keep_alive="30m", think=None, timeout=120.0):
+    def __init__(self, host: str = "http://localhost:11434", model: str = "mistral-small3.2:24b",
+                 options: dict | None = None, keep_alive: str | int = "30m", think: bool | None = None,
+                 timeout: float = 120.0) -> None:
         self.host = host.rstrip("/")
         self.model = model
         self.options = options or {}
         self.keep_alive = keep_alive
         self.think = think          # None = not sent; False disables "thinking" models' reasoning
         self.timeout = timeout
-        self.last_stats = {}
+        self.last_stats: dict = {}
 
-    def _request(self, path, payload=None):
+    def _request(self, path: str, payload: dict | None = None) -> HTTPResponse:
         data = None if payload is None else json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(self.host + path, data=data, method="POST" if data else "GET",
                                      headers={"Content-Type": "application/json"})
@@ -33,37 +38,30 @@ class OllamaChat:
         except (urllib.error.URLError, TimeoutError, OSError) as e:
             raise LlmError(f"Ollama unreachable at {self.host}: {e}") from e
 
-    def installed_models(self):
+    def installed_models(self) -> list[str]:
         try:
             with self._request("/api/tags") as resp:
                 return [m["name"] for m in json.loads(resp.read().decode("utf-8"))["models"]]
         except (ValueError, KeyError, TypeError) as e:
             raise LlmError(f"unexpected answer from {self.host}/api/tags: {e}") from e
 
-    def check_model(self):
-        """Raise LlmError with a helpful message if the model is not pulled."""
+    def check_model(self) -> None:
         names = self.installed_models()
         wanted = self.model if ":" in self.model else self.model + ":latest"
         if wanted not in names and self.model not in names:
             raise LlmError(f"model '{self.model}' is not installed in Ollama. "
                            f"Run: ollama pull {self.model}   (installed: {', '.join(names) or 'none'})")
 
-    def warmup(self):
-        """Load the model in GPU memory now, so the first answer is not slow."""
+    def warmup(self) -> None:
         with self._request("/api/chat", {"model": self.model, "messages": [],
                                          "keep_alive": self.keep_alive}) as resp:
             resp.read()
 
-    def unload(self, model=None):
-        """Free the GPU memory used by a model (default: this client's model)."""
+    def unload(self, model: str | None = None) -> None:
         with self._request("/api/chat", {"model": model or self.model, "messages": [], "keep_alive": 0}) as resp:
             resp.read()
 
-    def loaded_models(self):
-        """Models currently loaded by Ollama: [{'name', 'size', 'size_vram'}] (bytes).
-
-        size_vram < size means part of the model did not fit on the GPU and runs on the CPU.
-        """
+    def loaded_models(self) -> list[dict]:
         try:
             with self._request("/api/ps") as resp:
                 models = json.loads(resp.read().decode("utf-8")).get("models", [])
@@ -72,11 +70,8 @@ class OllamaChat:
         except (ValueError, KeyError, TypeError, AttributeError) as e:
             raise LlmError(f"unexpected answer from {self.host}/api/ps: {e}") from e
 
-    def stream(self, messages, fmt=None, options=None):
-        """Yield the reply text piece by piece. Raises LlmError on any problem.
-
-        fmt="json" asks Ollama for a JSON answer; options override the client's options for this call.
-        """
+    def stream(self, messages: list[dict[str, str]], fmt: str | None = None,
+               options: dict | None = None) -> Iterator[str]:
         payload = {"model": self.model, "messages": messages, "stream": True,
                    "keep_alive": self.keep_alive, "options": {**self.options, **(options or {})}}
         if fmt:
@@ -107,25 +102,25 @@ class OllamaChat:
 class Conversation:
     """System prompt + the last exchanges. Forgotten after a long silence."""
 
-    def __init__(self, system_prompt, max_turns=6, timeout_s=300.0):
+    def __init__(self, system_prompt: str, max_turns: int = 6, timeout_s: float = 300.0) -> None:
         self.system_prompt = system_prompt
-        self.history = deque(maxlen=2 * max_turns)
+        self.history: deque[dict[str, str]] = deque(maxlen=2 * max_turns)
         self.timeout_s = timeout_s
         self.last_exchange = 0.0
 
-    def messages(self, user_text, now=None):
+    def messages(self, user_text: str, now: float | None = None) -> list[dict[str, str]]:
         now = time.monotonic() if now is None else now
         if self.last_exchange and now - self.last_exchange > self.timeout_s:
             self.history.clear()
         return ([{"role": "system", "content": self.system_prompt}]
                 + list(self.history) + [{"role": "user", "content": user_text}])
 
-    def add(self, user_text, reply, now=None):
+    def add(self, user_text: str, reply: str, now: float | None = None) -> None:
         self.history.append({"role": "user", "content": user_text})
         self.history.append({"role": "assistant", "content": reply})
         self.last_exchange = time.monotonic() if now is None else now
 
-    def reset(self):
+    def reset(self) -> None:
         self.history.clear()
 
 
@@ -136,12 +131,12 @@ class TurnAssembler:
     flush_if_stale() releases a pending piece if no continuation came in time.
     """
 
-    def __init__(self, wait_s=2.0):
+    def __init__(self, wait_s: float = 2.0) -> None:
         self.wait_s = wait_s
-        self.parts = []
+        self.parts: list[str] = []
         self.since = 0.0
 
-    def add(self, text, final, now):
+    def add(self, text: str, final: bool, now: float) -> str | None:
         if text:
             self.parts.append(text)
             self.since = now
@@ -149,12 +144,12 @@ class TurnAssembler:
             return self._take()
         return None
 
-    def flush_if_stale(self, now):
+    def flush_if_stale(self, now: float) -> str | None:
         if self.parts and now - self.since > self.wait_s:
             return self._take()
         return None
 
-    def _take(self):
+    def _take(self) -> str:
         text = " ".join(self.parts)
         self.parts = []
         return text

@@ -3,9 +3,12 @@
 - LocalMic:    the laptop's own microphone (PortAudio / sounddevice).
 - RobotStream: audio sent by robot/mic_streamer.py over TCP (the robot's microphone).
 """
+from __future__ import annotations
+
 import json
 import queue
 import socket
+from collections.abc import Callable, Iterator
 
 from chessmate_chat.vad import SAMPLE_RATE
 
@@ -34,30 +37,30 @@ def check_header(line: bytes) -> None:
 class LocalMic:
     """The laptop's microphone. `device` is a sounddevice name/index, or None for the default."""
 
-    def __init__(self, device=None, block_frames=480):
+    def __init__(self, device: int | str | None = None, block_frames: int = 480) -> None:
         import sounddevice as sd  # imported here so tests and text mode do not need PortAudio
 
-        self.chunks = queue.Queue(maxsize=200)   # ~6 s of audio; older data is dropped if full
+        self.chunks: queue.Queue[bytes] = queue.Queue(maxsize=200)   # ~6 s of audio; older data is dropped if full
         self.stream = sd.RawInputStream(samplerate=SAMPLE_RATE, channels=1, dtype="int16",
                                         blocksize=block_frames, device=device,
                                         callback=self._on_audio)
 
-    def describe(self):
+    def describe(self) -> str:
         return f"laptop microphone ({self.stream.device})"
 
-    def _on_audio(self, indata, frames, time_info, status):
+    def _on_audio(self, indata: memoryview, frames: int, time_info: object, status: object) -> None:
         try:
             self.chunks.put_nowait(bytes(indata))
         except queue.Full:
             pass
 
-    def read(self):
+    def read(self) -> Iterator[bytes]:
         """Generator of PCM chunks, forever."""
         self.stream.start()
         while True:
             yield self.chunks.get()
 
-    def close(self):
+    def close(self) -> None:
         self.stream.stop()
         self.stream.close()
 
@@ -68,15 +71,15 @@ class RobotStream:
     One robot at a time. If the connection drops, waits for the robot to reconnect.
     """
 
-    def __init__(self, host="0.0.0.0", port=5005, log=print):
+    def __init__(self, host: str = "0.0.0.0", port: int = 5005, log: Callable[[str], object] = print) -> None:
         self.log = log
         self.server = socket.create_server((host, port), reuse_port=False)
         self.addr = f"{host}:{port}"
 
-    def describe(self):
+    def describe(self) -> str:
         return f"robot microphone over TCP (listening on {self.addr})"
 
-    def read(self):
+    def read(self) -> Iterator[bytes]:
         """Generator of PCM chunks, forever (across reconnections)."""
         while True:
             self.log(f"Waiting for the robot's mic_streamer on {self.addr} ...")
@@ -95,5 +98,5 @@ class RobotStream:
                     self.log(f"Robot stream error: {e}")
             self.log("Robot disconnected")
 
-    def close(self):
+    def close(self) -> None:
         self.server.close()

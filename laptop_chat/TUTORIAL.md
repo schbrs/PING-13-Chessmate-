@@ -75,7 +75,7 @@ It asks for your password (for `apt`), then installs everything. It takes a whil
 4. installs **Ollama** and downloads **`mistral-small3.2:24b`**;
 5. downloads Whisper **`large-v3`**.
 
-✅ It ends with `Done. Test the LLM alone: ./run_chat.sh --source text`.
+✅ It ends with `Terminé.` followed by the commands to start the chat and the chess game (the script's messages are in French).
 
 ❌ `pull model manifest: file does not exist` at step 4: the model name has changed. Look for "mistral-small" on [ollama.com/library](https://ollama.com/library), then run `./setup_alienware.sh <the-right-name>`, and put the same name in `chat_config.toml` (`[llm] model = "..."`).
 

@@ -5,6 +5,8 @@ Two measures per position:
 - comment : the free comment is checked for compact notation, pieces that are not on the board,
             missed blunders, false alarms and length.
 """
+from __future__ import annotations
+
 import re
 import unicodedata
 
@@ -29,14 +31,12 @@ WARNING_WORDS = re.compile(
 STRONG_NEGATIVE = re.compile(r"gaffe|erreur|dommage|mauvais|tu perds|perdre ta|imprudent", re.I)
 
 
-def norm(text):
-    """Lowercase, no accents, no spaces around: 'Égal ' -> 'egal'."""
+def norm(text: object) -> str:
     text = unicodedata.normalize("NFKD", str(text or "")).encode("ascii", "ignore").decode()
     return text.strip().lower()
 
 
-def parse_move(board, text):
-    """The suggested move as chess.Move, or None if it is not a legal move in this position."""
+def parse_move(board: chess.Board, text: object) -> chess.Move | None:
     text = str(text or "").strip().rstrip("!?+#")
     for parse in (board.parse_san, board.parse_uci):
         try:
@@ -46,7 +46,7 @@ def parse_move(board, text):
     return None
 
 
-def score_quiz(truth, quiz, board_before):
+def score_quiz(truth: dict, quiz: dict | None, board_before: chess.Board) -> dict:
     expected_quality = QUALITY_TO_QUIZ[truth["quality"]]
     result = {"json_ok": quiz is not None, "advantage_ok": False, "quality_ok": False,
               "blunder_found": None, "false_alarm": None, "move_legal": False, "move_ok": False,
@@ -69,8 +69,7 @@ def score_quiz(truth, quiz, board_before):
     return result
 
 
-def wrong_pieces(text, board_before, board_after):
-    """(number of 'piece on square' mentions, list of the ones that match neither position)."""
+def wrong_pieces(text: str, board_before: chess.Board, board_after: chess.Board) -> tuple[int, list[str]]:
     mentions, wrong = 0, []
     for m in PIECE_ON_SQUARE.finditer(text):
         ptype = PIECE_WORDS[m.group(1).lower()]
@@ -83,7 +82,7 @@ def wrong_pieces(text, board_before, board_after):
     return mentions, wrong
 
 
-def score_comment(text, board_before, move, truth):
+def score_comment(text: str, board_before: chess.Board, move: chess.Move, truth: dict) -> dict:
     after = board_before.copy(stack=False)
     after.push(move)
     mentions, wrong = wrong_pieces(text, board_before, after)

@@ -4,6 +4,8 @@ Threads:
 - listener: reads audio from the source, cuts it into sentences (VAD), queues them.
 - main:     transcribes each sentence, asks the LLM, prints the streamed answer.
 """
+from __future__ import annotations
+
 import queue
 import sys
 import threading
@@ -17,45 +19,45 @@ from chessmate_chat.vad import FRAME_BYTES, SAMPLE_RATE
 class Terminal:
     """Coloured output when printing to a real terminal."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         color = sys.stdout.isatty()
-        self.c = {k: (v if color else "") for k, v in {
+        self.c: dict[str, str] = {k: (v if color else "") for k, v in {
             "dim": "\033[2m", "user": "\033[1;36m", "bot": "\033[1;32m",
             "warn": "\033[33m", "err": "\033[1;31m", "end": "\033[0m"}.items()}
         self.lock = threading.Lock()
 
-    def _print(self, text, style="", end="\n"):
+    def _print(self, text: str, style: str = "", end: str = "\n") -> None:
         with self.lock:
             print(f"{self.c.get(style, '')}{text}{self.c['end'] if style else ''}", end=end, flush=True)
 
-    def info(self, text):
+    def info(self, text: str) -> None:
         self._print(f"[info] {text}", "dim")
 
-    def warn(self, text):
+    def warn(self, text: str) -> None:
         self._print(f"[attention] {text}", "warn")
 
-    def error(self, text):
+    def error(self, text: str) -> None:
         self._print(f"[erreur] {text}", "err")
 
-    def user(self, text, details=""):
+    def user(self, text: str, details: str = "") -> None:
         self._print("")
         self._print(f"Vous : {text}", "user")
         if details:
             self._print(f"       {details}", "dim")
 
-    def bot_start(self):
+    def bot_start(self) -> None:
         self._print("Chessmate : ", "bot", end="")
 
-    def bot_piece(self, piece):
+    def bot_piece(self, piece: str) -> None:
         self._print(piece, end="")
 
-    def bot_end(self, details=""):
+    def bot_end(self, details: str = "") -> None:
         self._print("")
         if details:
             self._print(f"       {details}", "dim")
 
 
-def build_llm(cfg):
+def build_llm(cfg: dict) -> OllamaChat:
     llm = cfg["llm"]
     return OllamaChat(
         host=llm["host"], model=llm["model"], keep_alive=llm["keep_alive"],
@@ -64,7 +66,8 @@ def build_llm(cfg):
                  "num_predict": int(llm["num_predict"]), "num_ctx": int(llm["num_ctx"])})
 
 
-def answer(text, llm, conv, ui, cfg, speech_end=None, asr_details=""):
+def answer(text: str, llm: OllamaChat, conv: Conversation, ui: Terminal, cfg: dict,
+           speech_end: float | None = None, asr_details: str = "") -> str | None:
     """Ask the LLM and stream its answer to the terminal. Never raises LlmError."""
     ui.user(text, asr_details)
     ui.bot_start()
@@ -92,7 +95,7 @@ def answer(text, llm, conv, ui, cfg, speech_end=None, asr_details=""):
     return reply
 
 
-def run_text(llm, conv, ui, cfg):
+def run_text(llm: OllamaChat, conv: Conversation, ui: Terminal, cfg: dict) -> None:
     ui.info("Mode texte : tape une phrase puis Entrée. /reset efface la mémoire, /quit pour sortir.")
     while True:
         try:
@@ -109,7 +112,7 @@ def run_text(llm, conv, ui, cfg):
             answer(text, llm, conv, ui, cfg)
 
 
-def run_voice(llm, conv, ui, cfg):
+def run_voice(llm: OllamaChat, conv: Conversation, ui: Terminal, cfg: dict) -> int:
     from chessmate_chat.asr import Transcriber
     from chessmate_chat.audio import LocalMic, RobotStream
     from chessmate_chat.vad import VadSegmenter
@@ -122,25 +125,25 @@ def run_voice(llm, conv, ui, cfg):
                               max_no_speech_prob=float(s["max_no_speech_prob"]), log=ui.info)
 
     if a["source"] == "robot":
-        source = RobotStream(a["listen_host"], int(a["listen_port"]), log=ui.info)
+        source: LocalMic | RobotStream = RobotStream(a["listen_host"], int(a["listen_port"]), log=ui.info)
     else:
         source = LocalMic(device=input_device_value(a["input_device"]))
     ui.info(f"Source audio : {source.describe()}")
 
-    utterances = queue.Queue(maxsize=3)
+    utterances: queue.Queue[tuple[float, bytes, bool] | None] = queue.Queue(maxsize=3)   # (speech_end, pcm, final)
     busy = threading.Event()          # set while Chessmate is answering
     min_bytes = int(SAMPLE_RATE * 2 * int(v["min_utterance_ms"]) / 1000)
     end_silence_s = int(v["end_silence_ms"]) / 1000
 
-    def answer_busy(text, **kw):
+    def answer_busy(text: str, speech_end: float | None = None, asr_details: str = "") -> None:
         """Answer with listening paused (unless listen_while_answering is on)."""
         busy.set()
         try:
-            answer(text, llm, conv, ui, cfg, **kw)
+            answer(text, llm, conv, ui, cfg, speech_end, asr_details)
         finally:
             busy.clear()
 
-    def listen():
+    def listen() -> None:
         seg = VadSegmenter(int(v["aggressiveness"]), end_silence_ms=int(v["end_silence_ms"]),
                            max_utterance_s=float(v["max_utterance_s"]))
         buf = bytearray()
@@ -196,7 +199,7 @@ def run_voice(llm, conv, ui, cfg):
         answer_busy(full, speech_end=speech_end, asr_details=details)
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     if args.list_devices:
         import sounddevice as sd
@@ -218,7 +221,8 @@ def main(argv=None):
                         float(cfg["llm"]["history_timeout_s"]))
     try:
         if cfg["audio"]["source"] == "text":
-            return run_text(llm, conv, ui, cfg) or 0
+            run_text(llm, conv, ui, cfg)
+            return 0
         return run_voice(llm, conv, ui, cfg) or 0
     except KeyboardInterrupt:
         print()

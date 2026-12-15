@@ -1,5 +1,13 @@
 """Speech recognition with faster-whisper on the laptop GPU (falls back to the CPU)."""
+from __future__ import annotations
+
 import time
+from collections.abc import Callable
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:             # only for the type hints: numpy and Whisper load when needed
+    import numpy as np
+    from faster_whisper.transcribe import Segment
 
 # On silence or noise, Whisper (French) sometimes "hears" subtitle credits from its
 # training data. These texts are never real speech: drop them.
@@ -15,9 +23,9 @@ def is_hallucination(text: str) -> bool:
 
 
 class Transcriber:
-    def __init__(self, model="large-v3", device="cuda", compute_type="float16",
-                 language="fr", beam_size=5, initial_prompt="", max_no_speech_prob=0.6,
-                 log=print):
+    def __init__(self, model: str = "large-v3", device: str = "cuda", compute_type: str = "float16",
+                 language: str = "fr", beam_size: int = 5, initial_prompt: str = "",
+                 max_no_speech_prob: float = 0.6, log: Callable[[str], object] = print) -> None:
         self.language = language
         self.beam_size = beam_size
         self.initial_prompt = initial_prompt or None
@@ -32,7 +40,7 @@ class Transcriber:
                 "it works, but slower. See README > Troubleshooting.")
             self._load(model, "cpu", "int8")
 
-    def _load(self, model, device, compute_type):
+    def _load(self, model: str, device: str, compute_type: str) -> None:
         import numpy as np
         from faster_whisper import WhisperModel
 
@@ -44,14 +52,14 @@ class Transcriber:
         self.log(f"Whisper '{model}' ready on {device}/{compute_type} "
                  f"({time.monotonic() - t0:.1f} s)")
 
-    def _run(self, audio):
+    def _run(self, audio: np.ndarray) -> list[Segment]:
         segments, _ = self.model.transcribe(
             audio, language=self.language, beam_size=self.beam_size, temperature=0.0,
             initial_prompt=self.initial_prompt, condition_on_previous_text=False,
             vad_filter=False)
         return list(segments)   # the generator is lazy: transcription really happens here
 
-    def transcribe(self, pcm: bytes):
+    def transcribe(self, pcm: bytes) -> tuple[str, float, float]:
         """16 kHz mono int16 PCM -> (text, confidence 0-1, seconds spent). Text may be ''."""
         import numpy as np
 

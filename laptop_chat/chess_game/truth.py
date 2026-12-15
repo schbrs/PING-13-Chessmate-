@@ -4,6 +4,8 @@
 
 The result is committed, so the benchmark does not need Stockfish to score the LLM.
 """
+from __future__ import annotations
+
 import argparse
 import json
 from pathlib import Path
@@ -18,8 +20,7 @@ POSITIONS = HERE / "positions.json"
 TRUTH = HERE / "positions_truth.json"
 
 
-def build(entry):
-    """(board before the last move, with its move stack; the last move) for one test entry."""
+def build(entry: dict) -> tuple[chess.Board, chess.Move]:
     board = chess.Board(entry.get("fen", chess.STARTING_FEN))
     moves = entry["moves"]
     for san in moves[:-1]:
@@ -28,8 +29,7 @@ def build(entry):
     return board, move
 
 
-def load(path=TRUTH):
-    """Entries of positions_truth.json, each with 'board' and 'move' ready to use."""
+def load(path: str | Path = TRUTH) -> list[dict]:
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     entries = data["positions"]
     for e in entries:
@@ -37,12 +37,12 @@ def load(path=TRUTH):
     return entries
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(description="Compute the correct answers of the chess test set with Stockfish")
     p.add_argument("--positions", default=str(POSITIONS))
     p.add_argument("--out", default=str(TRUTH))
     p.add_argument("--depth", type=int, default=18)
-    p.add_argument("--stockfish", help="path to Stockfish (default: STOCKFISH_PATH, chess_game/bin, PATH)")
+    p.add_argument("--stockfish", help="path to Stockfish (default: STOCKFISH_PATH, PATH, /usr/games/stockfish)")
     args = p.parse_args(argv)
 
     data = json.loads(Path(args.positions).read_text(encoding="utf-8"))

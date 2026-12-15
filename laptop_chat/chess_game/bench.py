@@ -3,20 +3,23 @@
 Two modes: "alone" (the LLM only gets the position) and "stockfish" (it also gets Stockfish's
 review of the move as French facts; the benchmark uses the review stored in positions_truth.json).
 
-    python -m chess_game.bench                                     # commentator model of chess_config.toml
-    python -m chess_game.bench --models mistral-small3.2:24b,ministral-3:8b
-    python -m chess_game.bench --modes alone,stockfish             # compare the two approaches
-    python -m chess_game.bench --models ministral-3:8b --also-load mistral-small3.2:24b
-                                                                   # small commentator + big conversation model
-                                                                   # loaded together: does it fit in the GPU?
+    python -m chess_game.bench                       # both approaches, model of chess_config.toml (Mistral 24B)
+    python -m chess_game.bench --limit 5             # quick check on the first 5 positions
+Optional: --models a,b tests several models; --also-load MODEL keeps another model loaded during
+the test (to measure whether two models fit in the GPU together).
 For each model and each position of positions_truth.json: one free comment and one quiz
 (JSON), scored against Stockfish. Writes a Markdown report and the raw results to chess_game/reports/.
 """
+from __future__ import annotations
+
 import argparse
 import json
 import time
+from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
+
+import chess
 
 from chess_game import truth as truth_file
 from chess_game.analysis import MoveReview
@@ -28,7 +31,7 @@ HERE = Path(__file__).resolve().parent
 GB = 1024 ** 3
 
 
-def run_position(commentator, entry):
+def run_position(commentator: Commentator, entry: dict) -> dict:
     board, move, t = entry["board"], entry["move"], entry["truth"]
     chessmate = not board.turn
     row = {"id": entry["id"], "theme": entry.get("theme", ""), "move": t["move_san"],
@@ -60,16 +63,16 @@ def run_position(commentator, entry):
     return row
 
 
-def summarize(rows):
+def summarize(rows: list[dict]) -> dict:
     n = len(rows)
     q = [r["quiz_score"] for r in rows]
     c = [r["comment_score"] for r in rows]
 
-    def frac(values):
+    def frac(values: Iterable[object]) -> str:
         values = [v for v in values if v is not None]
         return f"{sum(bool(v) for v in values)}/{len(values)}" if values else "–"
 
-    def mean(key):
+    def mean(key: str) -> str:
         return f"{sum(r[key] for r in rows) / n:.2f} s" if n else "–"
 
     return {
@@ -90,7 +93,7 @@ def summarize(rows):
     }
 
 
-def memory_text(loaded):
+def memory_text(loaded: list[dict]) -> str:
     if not loaded:
         return "not reported"
     parts = []
@@ -102,7 +105,7 @@ def memory_text(loaded):
     return "; ".join(parts) + f" — total {total:.1f} GB"
 
 
-def write_report(results, args, out_dir):
+def write_report(results: list[dict], args: argparse.Namespace, out_dir: Path) -> Path:
     stamp = datetime.now().strftime("%Y-%m-%d-%H%M")
     out_dir.mkdir(parents=True, exist_ok=True)
     base = out_dir / f"{stamp}-chess-bench"
@@ -168,7 +171,7 @@ def write_report(results, args, out_dir):
     return report
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Chess commentator benchmark (LLM vs Stockfish answers)")
     p.add_argument("--config", default=None, help="chess_config.toml")
     p.add_argument("--models", help="comma-separated Ollama models (default: [commentator] model)")
@@ -185,7 +188,7 @@ def main(argv=None):
     entries = truth_file.load(args.positions)[: args.limit]
     stored = {(e["board"].fen(), e["move"].uci()): MoveReview(**e["truth"]) for e in entries}
 
-    def stored_review(board, move):
+    def stored_review(board: chess.Board, move: chess.Move) -> MoveReview:
         return stored[(board.fen(), move.uci())]
     admin = OllamaChat(host=cfg["ollama"]["host"])
 

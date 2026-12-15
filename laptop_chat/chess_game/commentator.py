@@ -5,22 +5,28 @@ Two modes, to compare the two approaches:
 - "stockfish": it also receives Stockfish's review of the move, written as French facts (facts.py),
                and only has to put them into words.
 """
+from __future__ import annotations
+
 import copy
 import json
 import os
 import re
 import tomllib
+from collections.abc import Callable, Iterator
+
+import chess
 
 from chessmate_chat.config import DEFAULT_CONFIG as CHAT_CONFIG, load_config as load_chat_config
 from chessmate_chat.llm import Conversation, LlmError, OllamaChat
 from chess_game import french
+from chess_game.analysis import MoveReview
 from chess_game.facts import facts_text
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_CONFIG = os.path.normpath(os.path.join(HERE, "..", "chess_config.toml"))
 MODES = ("alone", "stockfish")
 
-DEFAULTS = {
+DEFAULTS: dict[str, dict] = {
     "ollama": {"host": "http://localhost:11434", "keep_alive": "30m", "timeout_s": 120.0},
     "conversation": {"model": "mistral-small3.2:24b", "temperature": 0.3, "num_predict": 150, "num_ctx": 4096},
     "commentator": {"model": "mistral-small3.2:24b", "temperature": 0.4, "num_predict": 120, "num_ctx": 4096,
@@ -38,7 +44,7 @@ QUIZ_QUESTION = """Réponds avec cet objet JSON :
  "meilleur_coup": "le coup que le joueur aurait dû jouer, en notation anglaise standard comme Nf3 ; le coup joué lui-même s'il était le meilleur"}"""
 
 
-def load_config(path=DEFAULT_CONFIG, overrides=None):
+def load_config(path: str | None = DEFAULT_CONFIG, overrides: dict[tuple[str, str], object] | None = None) -> dict:
     cfg = copy.deepcopy(DEFAULTS)
     if path and os.path.isfile(path):
         with open(path, "rb") as f:
@@ -50,15 +56,14 @@ def load_config(path=DEFAULT_CONFIG, overrides=None):
     return cfg
 
 
-def make_llm(cfg, role):
+def make_llm(cfg: dict, role: str) -> OllamaChat:
     r, o = cfg[role], cfg["ollama"]
     return OllamaChat(host=o["host"], model=r["model"], keep_alive=o["keep_alive"], timeout=float(o["timeout_s"]),
                       options={"temperature": float(r["temperature"]), "num_predict": int(r["num_predict"]),
                                "num_ctx": int(r["num_ctx"])})
 
 
-def position_context(board_before, move, chessmate_color):
-    """What the LLM is told about the game: position before the move, move list, the move itself."""
+def position_context(board_before: chess.Board, move: chess.Move, chessmate_color: chess.Color) -> str:
     player = not chessmate_color
     history = french.moves_text(board_before) or "aucun (la position ci-dessous est le point de départ)"
     return (f"Tu joues les {french.COLOR[chessmate_color]}, le joueur joue les {french.COLOR[player]}.\n"
@@ -81,7 +86,8 @@ class Commentator:
                       In the game it is a live Stockfish analysis; in the benchmark, the stored one.
     """
 
-    def __init__(self, llm, system_prompt, mode="alone", review=None):
+    def __init__(self, llm: OllamaChat, system_prompt: str, mode: str = "alone",
+                 review: Callable[[chess.Board, chess.Move], MoveReview] | None = None) -> None:
         if mode not in MODES:
             raise ValueError(f"unknown mode {mode!r}, expected one of {MODES}")
         if mode == "stockfish" and review is None:
@@ -90,31 +96,31 @@ class Commentator:
         self.system_prompt = system_prompt.strip()
         self.mode = mode
         self.review = review
-        self._cache = {}               # (fen, move) -> facts, so the comment and the quiz analyse once
+        self._cache: dict[tuple[str, str], str] = {}     # (fen, move) -> facts, so the comment and the quiz analyse once
 
-    def facts(self, board_before, move):
+    def facts(self, board_before: chess.Board, move: chess.Move) -> str:
         key = (board_before.fen(), move.uci())
         if key not in self._cache:
             self._cache[key] = facts_text(self.review(board_before, move), board_before, move)
         return self._cache[key]
 
-    def context(self, board_before, move, chessmate_color):
+    def context(self, board_before: chess.Board, move: chess.Move, chessmate_color: chess.Color) -> str:
         text = position_context(board_before, move, chessmate_color)
         if self.mode == "stockfish":
             text += STOCKFISH_INTRO + self.facts(board_before, move)
         return text
 
-    def comment_messages(self, board_before, move, chessmate_color):
+    def comment_messages(self, board_before: chess.Board, move: chess.Move,
+                         chessmate_color: chess.Color) -> list[dict[str, str]]:
         return [{"role": "system", "content": self.system_prompt},
                 {"role": "user", "content": self.context(board_before, move, chessmate_color)
                  + "\n\nCommente ce coup pour le joueur."}]
 
-    def comment(self, board_before, move, chessmate_color):
-        """Yield the comment piece by piece (raises LlmError)."""
+    def comment(self, board_before: chess.Board, move: chess.Move, chessmate_color: chess.Color) -> Iterator[str]:
         yield from self.llm.stream(self.comment_messages(board_before, move, chessmate_color))
 
-    def quiz(self, board_before, move, chessmate_color):
-        """Structured questions for the benchmark. Returns (dict or None if not valid JSON, raw text)."""
+    def quiz(self, board_before: chess.Board, move: chess.Move,
+             chessmate_color: chess.Color) -> tuple[dict | None, str]:
         messages = [{"role": "system", "content": QUIZ_SYSTEM},
                     {"role": "user", "content": self.context(board_before, move, chessmate_color)
                      + "\n\n" + QUIZ_QUESTION}]
@@ -122,7 +128,7 @@ class Commentator:
         return parse_json(raw), raw
 
 
-def parse_json(raw):
+def parse_json(raw: str) -> dict | None:
     try:
         data = json.loads(raw)
     except ValueError:
@@ -139,14 +145,14 @@ def parse_json(raw):
 class GameChat:
     """Conversation role: answers the player's questions, knowing the game."""
 
-    def __init__(self, llm, system_prompt=None):
+    def __init__(self, llm: OllamaChat, system_prompt: str | None = None) -> None:
         if system_prompt is None:
             system_prompt = load_chat_config(CHAT_CONFIG)["llm"]["system_prompt"]
         self.llm = llm
         self.conversation = Conversation(system_prompt.strip(), max_turns=6, timeout_s=1800)
 
     @staticmethod
-    def game_context(board, chessmate_color, last_comment=""):
+    def game_context(board: chess.Board, chessmate_color: chess.Color, last_comment: str = "") -> str:
         moves = french.moves_text(board) or "aucun"
         text = (f"\n\nÉtat de la partie en cours (tu joues les {french.COLOR[chessmate_color]}) :\n"
                 f"Coups joués : {moves}\n"
@@ -157,8 +163,8 @@ class GameChat:
             text += f"\nTon dernier commentaire : {last_comment}"
         return text
 
-    def ask(self, question, board, chessmate_color, last_comment=""):
-        """Yield the answer piece by piece and remember the exchange (raises LlmError)."""
+    def ask(self, question: str, board: chess.Board, chessmate_color: chess.Color,
+            last_comment: str = "") -> Iterator[str]:
         messages = self.conversation.messages(question)
         messages[0] = {"role": "system",
                        "content": messages[0]["content"] + self.game_context(board, chessmate_color, last_comment)}

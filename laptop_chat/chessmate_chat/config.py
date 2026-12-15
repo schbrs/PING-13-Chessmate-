@@ -1,4 +1,6 @@
 """Loads chat_config.toml and applies command-line overrides."""
+from __future__ import annotations
+
 import argparse
 import copy
 import os
@@ -7,7 +9,7 @@ import tomllib
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_CONFIG = os.path.normpath(os.path.join(HERE, "..", "chat_config.toml"))
 
-DEFAULTS = {
+DEFAULTS: dict[str, dict] = {
     "audio": {"source": "local", "input_device": "", "listen_host": "0.0.0.0",
               "listen_port": 5005, "listen_while_answering": False},
     "vad": {"aggressiveness": 2, "end_silence_ms": 700, "min_utterance_ms": 400,
@@ -23,7 +25,7 @@ DEFAULTS = {
 }
 
 
-def parse_args(argv=None):
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="chessmate_chat",
                                 description="Speak French -> Whisper -> Mistral -> answer in the terminal")
     p.add_argument("--config", default=DEFAULT_CONFIG, help="TOML settings file")
@@ -37,7 +39,7 @@ def parse_args(argv=None):
     return p.parse_args(argv)
 
 
-def load_config(path, args=None):
+def load_config(path: str | None, args: argparse.Namespace | None = None) -> dict:
     cfg = copy.deepcopy(DEFAULTS)
     if path and os.path.isfile(path):
         with open(path, "rb") as f:
@@ -56,13 +58,13 @@ def load_config(path, args=None):
     return cfg
 
 
-def think_value(value):
+def think_value(value: object) -> bool | None:
     """'auto' -> None (not sent), 'true'/'false' (or booleans) -> bool."""
     v = str(value).strip().lower()
     return None if v == "auto" else v == "true"
 
 
-def input_device_value(value):
+def input_device_value(value: object) -> int | str | None:
     """'' -> None (default device), '3' -> 3, other text -> device name."""
     value = str(value).strip()
     if not value:

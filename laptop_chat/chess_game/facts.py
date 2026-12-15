@@ -3,6 +3,8 @@
 The LLM never has to calculate: it gets the evaluation, the quality of the move, the better
 move and the opponent's threat, already written in words ("cavalier de g1 en f3").
 """
+from __future__ import annotations
+
 import chess
 
 from chess_game import french
@@ -17,8 +19,7 @@ QUALITY_WORDS = {
 }
 
 
-def eval_words(white_cp, white_mate=None):
-    """Evaluation in words, e.g. 'les Blancs sont nettement mieux (environ 2 pions d'avance)'."""
+def eval_words(white_cp: int, white_mate: int | None = None) -> str:
     if white_mate is not None:
         if white_mate == 0:
             return "la partie est finie par échec et mat"
@@ -36,7 +37,7 @@ def eval_words(white_cp, white_mate=None):
     return f"les {side} sont {level} (environ {amount} pion{'s' if pawns >= 2 else ''} d'avance)"
 
 
-def facts_text(review: MoveReview, board_before: chess.Board, move: chess.Move):
+def facts_text(review: MoveReview, board_before: chess.Board, move: chess.Move) -> str:
     after = board_before.copy(stack=False)
     after.push(move)
     lines = [

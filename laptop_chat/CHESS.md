@@ -22,27 +22,26 @@ Matériel après le coup : matériel égal.
 Phase de jeu : ouverture.
 ```
 
-## Two roles, two models
+## Two roles, one model
 
 | Role | Does | Setting |
 |---|---|---|
 | **commentator** | comments each of your moves | `[commentator] model` in [chess_config.toml](chess_config.toml) |
 | **conversation** | answers your questions, knowing the game (persona of `chat_config.toml`) | `[conversation] model` |
 
-Both start on `mistral-small3.2:24b`. To try a small commentator, change one line, or pass `--commentator-model`. Approximate GPU memory **in the game** (no Whisper here):
+**Both roles use the same model, `mistral-small3.2:24b`.** Ollama loads a model only once per name, so the two roles share one copy in GPU memory: **~15 GB, not 30**. Each role only has its own prompt and settings (temperature, answer length).
 
 | Setup | GPU memory |
 |---|---|
-| one 24B model for both roles | ~15 GB |
-| 24B conversation + 8B commentator | ~21 GB |
-| 24B conversation + 3B commentator | ~18 GB |
-| + Whisper large-v3, once the voice is added to the game | +4 GB (24B + 8B would no longer fit) |
+| **one 24B model for both roles (chosen)** | ~15 GB |
+| + Whisper large-v3, once the voice is added to the game | ~19–20 GB |
+| *optional test:* 24B conversation + a separate 8B commentator | ~21 GB (~25 GB with Whisper: no longer fits) |
 
-The benchmark measures the real numbers (`--also-load`, below).
+Giving a role a different model name is still possible (`--commentator-model`), but it loads a second model.
 
 ## Install
 
-### Alienware (Ubuntu 24.04)
+Everything runs on **Ubuntu 24.04** (the Alienware). Windows is not supported.
 ```bash
 cd laptop_chat
 ./setup_alienware.sh          # now also installs python3-tk, stockfish and python-chess
@@ -50,23 +49,14 @@ cd laptop_chat
 ```
 `./setup_alienware.sh` skips what is already installed (step 0), so on a laptop that is already set up it only adds the chess part.
 
-### Windows PC
-Install first: **Python 3.11+** (python.org, tick "Add python.exe to PATH"), **Git**, **Ollama for Windows** (ollama.com/download). Then, in PowerShell or cmd:
-```bat
-cd laptop_chat
-.\setup_windows.bat           # Python environment, Stockfish (copied from branch motor), the LLM
-.\run_chess.bat               # play
-```
-The Stockfish 19 `.exe` goes to `chess_game\bin\`, which git ignores (about 100 MB).
+Stockfish comes from the Ubuntu package (`/usr/games/stockfish`). To use another build, set `STOCKFISH_PATH=/path/to/stockfish`.
 
-### Options (both systems)
+### Options
 ```bash
-./run_chess.sh --commentator-model ministral-3:8b       # small commentator (check the exact tag on ollama.com)
-./run_chess.sh --conversation-model mistral-small3.2:24b
 ./run_chess.sh --mode alone                             # approach 1: no Stockfish facts for the LLM
 ./run_chess.sh --no-llm                                 # only the game
 ```
-On Windows: same options with `.\run_chess.bat`. The comments also appear in the terminal.
+The comments also appear in the terminal.
 
 ## The benchmark
 
@@ -85,12 +75,10 @@ For every model and every test position, the LLM gives:
 By default the benchmark runs **both modes** (`--modes alone,stockfish`). In `stockfish` mode it uses the analysis stored in `positions_truth.json` (the same facts the game would compute, at depth 18), so it doesn't need Stockfish. There, the quiz mostly measures whether the LLM **repeats the facts faithfully**; the comment shows whether it **explains** them well.
 
 ```bash
-./run_chess.sh bench --limit 5                                       # quick check (Windows: .\bench_chess.bat --limit 5)
-./run_chess.sh bench --models mistral-small3.2:24b,ministral-3:8b    # big vs small, same test
-./run_chess.sh bench --models ministral-3:8b --also-load mistral-small3.2:24b
-                                                                     # small commentator while the 24B conversation
-                                                                     # model stays loaded: does it all fit in the GPU?
+./run_chess.sh bench --limit 5        # quick check
+./run_chess.sh bench                  # the 30 positions, both modes, with mistral-small3.2:24b
 ```
+Optional: `--models a,b` runs the same test with several models, and `--also-load MODEL` keeps another model loaded during the test, to measure whether two models fit together.
 The report goes to `chess_game/reports/<date>-chess-bench.md` (plus the raw `.json`). It contains:
 - one comparison table for understanding;
 - one for comments and speed;
@@ -113,25 +101,27 @@ python -m chess_game.truth          # recomputes positions_truth.json (needs Sto
 
 ## Files
 
+Every function, with its parameters, types and return values: [CHESS_REFERENCE.md](CHESS_REFERENCE.md).
+
+
 | File | Role |
 |---|---|
 | `chess_game/__main__.py`, `gui.py` | Game window (from `motor`) + Chessmate panel (comments, questions). LLM calls run in a background thread |
-| `chess_game/game.py` | Game state and Stockfish opponent (from `motor`); finds Stockfish on Windows and Linux |
+| `chess_game/game.py` | Game state and Stockfish opponent (from `motor`); finds Stockfish (`STOCKFISH_PATH`, PATH, `/usr/games`) |
 | `chess_game/commentator.py` | The two roles: what the LLM is told, comment, quiz, questions about the game |
 | `chess_game/french.py` | Moves and positions in French words ("cavalier de g1 en f3"), material, game phase |
 | `chess_game/analysis.py` | Stockfish review of a move (evaluation, quality as on lichess, good moves): live in the game, stored for the benchmark |
 | `chess_game/facts.py` | That review written as French facts for the LLM (mode `stockfish`) |
 | `chess_game/score.py`, `bench.py`, `truth.py` | Scoring, benchmark, correct answers |
 | `chess_config.toml` | Models and prompts of the two roles |
-| `run_chess.sh` / `run_chess.bat`, `bench_chess.bat`, `setup_windows.bat` | Start / install |
+| `run_chess.sh`, `setup_alienware.sh` | Start / install |
 | `tests/test_chess.py`, `tests/test_chess_stockfish.py` | 20 tests, without Ollama or GPU. Two use the real Stockfish if it is installed |
 
 ## Status
 
-- **Tested here (Windows PC, no LLM):**
+- **Tested on a development PC (no LLM, no GPU):**
   - all tests pass;
   - the game window ran with a fake LLM: the comment and the answer appeared, and Stockfish replied;
-  - in `stockfish` mode, the live analysis reached the LLM in under 0.1 s (`f3` correctly classed as an inaccuracy);
-  - `setup_windows.bat` installed everything except Ollama, which isn't on that PC.
-- **Not run yet:** the benchmark with a real model, on the Alienware or on Windows. That is the next step: `./run_chess.sh bench --models mistral-small3.2:24b,ministral-3:8b` gives one report with **both approaches × both models**.
+  - in `stockfish` mode, the live analysis reached the LLM in under 0.1 s (`f3` correctly classed as an inaccuracy).
+- **Not run yet on the Alienware:** `setup_alienware.sh` with the chess packages, the game window, and the benchmark with a real model. That is the next step: `./run_chess.sh bench` gives one report comparing **both approaches** with Mistral Small 24B.
 - **The comment only covers your moves.** Commenting Chessmate's own moves needs a different prompt ("explain your move").

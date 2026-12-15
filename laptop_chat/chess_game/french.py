@@ -3,6 +3,8 @@
 Used to build the prompts: the LLM receives "cavalier de g1 en f3" next to the
 notation, so it does not have to decode the notation itself.
 """
+from __future__ import annotations
+
 import chess
 
 PIECE = {chess.PAWN: "pion", chess.KNIGHT: "cavalier", chess.BISHOP: "fou",
@@ -15,12 +17,11 @@ VALUE = {chess.PAWN: 1, chess.KNIGHT: 3, chess.BISHOP: 3, chess.ROOK: 5, chess.Q
 ORDER = (chess.KING, chess.QUEEN, chess.ROOK, chess.BISHOP, chess.KNIGHT, chess.PAWN)
 
 
-def square(sq):
+def square(sq: chess.Square) -> str:
     return chess.square_name(sq)
 
 
-def move_words(board, move):
-    """'cavalier de g1 en f3', 'pion de e4 prend le pion en d5', 'petit roque', ... (board = before the move)."""
+def move_words(board: chess.Board, move: chess.Move) -> str:
     piece = board.piece_at(move.from_square)
     if piece is None:
         raise ValueError(f"no piece on {square(move.from_square)}")
@@ -49,8 +50,7 @@ def move_words(board, move):
     return text
 
 
-def pieces_text(board):
-    """'Blancs : roi g1, dame d1, tours a1 et f1, ... Noirs : ...' (one line per side)."""
+def pieces_text(board: chess.Board) -> str:
     lines = []
     for color in (chess.WHITE, chess.BLACK):
         parts = []
@@ -65,8 +65,7 @@ def pieces_text(board):
     return "\n".join(lines)
 
 
-def moves_text(board):
-    """Numbered move list in standard (English) notation: '1. e4 e5 2. Nf3 Nc6'. Empty if no moves."""
+def moves_text(board: chess.Board) -> str:
     replay = board.root()
     out = []
     for move in board.move_stack:
@@ -79,12 +78,12 @@ def moves_text(board):
     return " ".join(out)
 
 
-def material(board):
-    """(white points, black points) with pawn=1, knight=bishop=3, rook=5, queen=9."""
-    return tuple(sum(VALUE[p] * len(board.pieces(p, c)) for p in VALUE) for c in (chess.WHITE, chess.BLACK))
+def material(board: chess.Board) -> tuple[int, int]:
+    white, black = (sum(VALUE[p] * len(board.pieces(p, c)) for p in VALUE) for c in (chess.WHITE, chess.BLACK))
+    return white, black
 
 
-def material_words(board):
+def material_words(board: chess.Board) -> str:
     white, black = material(board)
     diff = white - black
     if diff == 0:
@@ -96,8 +95,7 @@ def material_words(board):
     return f"les {leader} ont {what} de plus"
 
 
-def phase(board):
-    """'ouverture', 'milieu de partie' or 'finale'."""
+def phase(board: chess.Board) -> str:
     heavy = sum(VALUE[p] * len(board.pieces(p, c)) for p in (chess.KNIGHT, chess.BISHOP, chess.ROOK, chess.QUEEN)
                 for c in (chess.WHITE, chess.BLACK))
     if heavy <= 26:

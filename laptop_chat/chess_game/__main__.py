@@ -1,4 +1,6 @@
 """python -m chess_game : play against Stockfish with Chessmate's comments."""
+from __future__ import annotations
+
 import argparse
 import sys
 import tkinter as tk
@@ -10,7 +12,7 @@ from chess_game.game import StockfishEngine, find_stockfish
 from chess_game.gui import ChessApp
 
 
-def parse_args(argv=None):
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="chess_game", description="Chess against Stockfish, commented by Chessmate (LLM)")
     p.add_argument("--config", default=DEFAULT_CONFIG, help="chess_config.toml")
     p.add_argument("--commentator-model", help="Ollama model that comments the moves")
@@ -20,7 +22,7 @@ def parse_args(argv=None):
     return p.parse_args(argv)
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     cfg = load_config(args.config, {("commentator", "model"): args.commentator_model,
                                     ("conversation", "model"): args.conversation_model})

@@ -1,4 +1,0 @@
-# Only what the chess game and its benchmark need (Windows PC, or any machine without the voice part).
-# The full Alienware install uses requirements.txt instead.
-chess>=1.10
-pytest
