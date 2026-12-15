@@ -6,6 +6,8 @@
 # Un seul LLM, Mistral Small 24B (~15 Go de VRAM), sert à tout : la conversation vocale,
 # les commentaires de la partie et les questions sur la partie. Il n'est chargé qu'une fois.
 # L'étape 0 vérifie ce qui est déjà installé : ces étapes sont sautées, on peut relancer le script sans risque.
+# Horloge de l'ordinateur fausse : apt ignore la date, et l'heure est remise à l'heure d'Internet
+# avant les téléchargements HTTPS (sinon les certificats semblent invalides). CHESSMATE_KEEP_CLOCK=1 pour ne pas y toucher.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 VENV="${CHESSMATE_VENV:-$HOME/chessmate_venv}"
@@ -30,7 +32,37 @@ have_whisper()   { [ -x "$VENV/bin/python" ] && "$VENV/bin/python" -c \
 
 status() { if "$@"; then echo "installé"; else echo "MANQUANT"; fi; }
 
-echo "== 0/5 Ce qui est déjà installé"
+# apt vérifie toujours les signatures des paquets, mais plus leur date (horloge fausse).
+APT_IGNORE_DATE=(-o Acquire::Check-Valid-Until=false -o Acquire::Check-Date=false)
+
+# Heure donnée par un serveur web, en HTTP simple (sans certificat, donc lisible même avec une horloge fausse).
+internet_time() {
+    local url="http://archive.ubuntu.com/ubuntu/" headers
+    if command -v curl >/dev/null; then headers="$(curl -sI --max-time 8 "$url" 2>/dev/null || true)"
+    else headers="$(wget -qS --spider --timeout=8 "$url" 2>&1 || true)"; fi
+    printf '%s\n' "$headers" | tr -d '\r' | sed -n 's/^ *[Dd]ate: *//p' | head -n 1
+}
+
+fix_clock() {
+    if [ "${CHESSMATE_KEEP_CLOCK:-0}" = 1 ]; then echo "horloge laissée telle quelle (CHESSMATE_KEEP_CLOCK=1)"; return; fi
+    local net net_s now_s diff
+    net="$(internet_time)"
+    if [ -z "$net" ] || ! net_s="$(date -d "$net" +%s 2>/dev/null)"; then
+        echo "Heure d'Internet introuvable : horloge non vérifiée. Si un téléchargement échoue (certificat),"
+        echo "mettre l'ordinateur à l'heure, par exemple : sudo date -s '2026-12-15 14:00'"
+        return
+    fi
+    now_s="$(date +%s)"; diff=$(( now_s > net_s ? now_s - net_s : net_s - now_s ))
+    if [ "$diff" -le 300 ]; then echo "horloge à l'heure (écart ${diff} s)"; return; fi
+    echo "Horloge fausse de ${diff} s : remise à l'heure d'Internet ($net)"
+    sudo date -s "$net" >/dev/null
+    sudo timedatectl set-ntp true 2>/dev/null || true     # garder l'heure à jour automatiquement si le réseau le permet
+    echo "maintenant : $(date)"
+}
+
+echo "== 0/5 Horloge, et ce qui est déjà installé"
+fix_clock
+echo
 MISSING_APT="$(missing_apt | xargs)"
 printf "  %-34s %s\n" \
     "Pilote NVIDIA"                     "$(status have_gpu)" \
@@ -53,7 +85,7 @@ echo "== 2/5 Paquets système (dont Stockfish et Tkinter pour le jeu d'échecs)"
 if [ -z "$MISSING_APT" ]; then
     echo "déjà installés, étape sautée"
 else
-    sudo apt-get update
+    sudo apt-get "${APT_IGNORE_DATE[@]}" update
     # shellcheck disable=SC2086
     sudo apt-get install -y $MISSING_APT
 fi

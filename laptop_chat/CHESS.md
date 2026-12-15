@@ -49,6 +49,8 @@ cd laptop_chat
 ```
 `./setup_alienware.sh` skips what is already installed (step 0), so on a laptop that is already set up it only adds the chess part.
 
+**Wrong clock on the laptop:** the script handles it. apt ignores the date (it still checks the package signatures), and before the HTTPS downloads the script sets the clock from an Ubuntu web server (it asks for the sudo password). If the laptop has no internet access at that moment, it says so; then set the time by hand: `sudo date -s '2026-12-15 14:00'`. `CHESSMATE_KEEP_CLOCK=1 ./setup_alienware.sh` leaves the clock alone.
+
 Stockfish comes from the Ubuntu package (`/usr/games/stockfish`). To use another build, set `STOCKFISH_PATH=/path/to/stockfish`.
 
 ### Options
