@@ -19,7 +19,7 @@ import chess
 
 from chess_game.game import LEVELS, Game, StockfishEngine, find_stockfish
 from chess_game.clock import CONTROLS, DEFAULT_CONTROL, ChessClock, clock_text, clock_words
-from chess_game.partner import (DEFAULT_STYLE, STYLES, Partner, TalkPolicy, speak_after_player_move,
+from chess_game.partner import (Partner, TalkPolicy, speak_after_own_move, speak_after_player_move,
                                 time_out_words)
 from chessmate_chat.llm import LlmError
 
@@ -40,7 +40,7 @@ UI_FONT_MONO = "DejaVu Sans Mono"  # same package, fixed width for the move hist
 class ChessApp:
     def __init__(self, root: tk.Tk, engine: StockfishEngine, partner: Partner | None = None,
                  policy: TalkPolicy | None = None, level: str = "Débutant", clock: str = DEFAULT_CONTROL,
-                 style: str = DEFAULT_STYLE, move_delay_s: float = 5.0) -> None:
+                 move_delay_s: float = 5.0) -> None:
         self.root = root
         self.engine = engine
         self.partner = partner              # None = Chessmate does not talk
@@ -70,7 +70,6 @@ class ChessApp:
         self.time_loser: chess.Color | None = None     # who ran out of time
         self.control = tk.StringVar(value=clock if clock in CONTROLS else DEFAULT_CONTROL)
         self.clock: ChessClock | None = ChessClock.from_control(self.control.get())
-        self.style = tk.StringVar(value=style if style in STYLES else DEFAULT_STYLE)
         self.status = tk.StringVar(value="À vous de jouer.")
         self.color = tk.StringVar(value="Blancs")
         self.level = tk.StringVar(value=level if level in LEVELS else "Débutant")
@@ -86,8 +85,8 @@ class ChessApp:
         self.piece_font = next((families[name] for name in ("dejavu sans", "noto sans symbols 2") if name in families), "TkDefaultFont")
         if self.partner:
             self.partner.level = self.play_level
-            self.partner.style = self.style.get()
             self.partner.clock = self.clock_sentence
+            self.partner.debug = lambda text: self.llm_queue.put(("debug", text))
         self.build_ui()
         self.refresh()
         self.root.after(50, self.drain_llm_queue)
@@ -126,7 +125,7 @@ class ChessApp:
         self.sidebar.grid(row=0, column=1, sticky="nsew")
         self.sidebar.grid_propagate(False)
         self.sidebar.columnconfigure(0, weight=1)
-        self.sidebar.rowconfigure(14, weight=1)
+        self.sidebar.rowconfigure(12, weight=1)
         self.status_label = tk.Label(self.sidebar, textvariable=self.status, fg=TEXT, bg=PANEL,
                                      font=(UI_FONT, 15, "bold"), wraplength=225, justify="left", anchor="w")
         self.status_label.grid(row=0, column=0, sticky="ew", pady=(0, 14))
@@ -140,22 +139,18 @@ class ChessApp:
         self.level_box.grid(row=5, column=0, sticky="ew", pady=(4, 8))
         tk.Label(self.sidebar, text="Cadence", fg=TEXT, bg=PANEL, font=(UI_FONT, 10, "bold")).grid(row=6, column=0, sticky="w")
         self.control_box = ttk.Combobox(self.sidebar, state="readonly", textvariable=self.control, values=tuple(CONTROLS))
-        self.control_box.grid(row=7, column=0, sticky="ew", pady=(4, 8))
-        tk.Label(self.sidebar, text="Analyse de Chessmate", fg=TEXT, bg=PANEL, font=(UI_FONT, 10, "bold")).grid(row=8, column=0, sticky="w")
-        self.style_box = ttk.Combobox(self.sidebar, state="readonly", textvariable=self.style, values=tuple(STYLES))
-        self.style_box.grid(row=9, column=0, sticky="ew", pady=(4, 12))
-        self.style_box.bind("<<ComboboxSelected>>", lambda _e: self.change_style())
+        self.control_box.grid(row=7, column=0, sticky="ew", pady=(4, 12))
         self.new_button = tk.Button(self.sidebar, text="Nouvelle partie", bg=ACCENT, fg=BG, activebackground="#c9dfc6",
                                     relief="flat", font=(UI_FONT, 11, "bold"), pady=8, command=self.new_game)
-        self.new_button.grid(row=10, column=0, sticky="ew", pady=(0, 10))
+        self.new_button.grid(row=8, column=0, sticky="ew", pady=(0, 10))
         self.draw_button = ttk.Button(self.sidebar, text="Réclamer la nulle", command=self.claim_draw, state="disabled")
-        self.draw_button.grid(row=11, column=0, sticky="ew", pady=(0, 10))
+        self.draw_button.grid(row=9, column=0, sticky="ew", pady=(0, 10))
         self.retry_button = ttk.Button(self.sidebar, text="Réessayer le moteur", command=self.retry_engine)
-        self.retry_button.grid(row=12, column=0, sticky="ew", pady=(0, 10))
+        self.retry_button.grid(row=10, column=0, sticky="ew", pady=(0, 10))
         self.retry_button.grid_remove()
-        tk.Label(self.sidebar, text="Historique des coups", bg=PANEL, fg=TEXT, font=(UI_FONT, 10, "bold")).grid(row=13, column=0, sticky="w", pady=(2, 6))
+        tk.Label(self.sidebar, text="Historique des coups", bg=PANEL, fg=TEXT, font=(UI_FONT, 10, "bold")).grid(row=11, column=0, sticky="w", pady=(2, 6))
         history_frame = tk.Frame(self.sidebar, bg=PANEL)
-        history_frame.grid(row=14, column=0, sticky="nsew")
+        history_frame.grid(row=12, column=0, sticky="nsew")
         scrollbar = ttk.Scrollbar(history_frame)
         scrollbar.pack(side="right", fill="y")
         self.history = tk.Listbox(history_frame, bg=BG, fg=TEXT, relief="flat", highlightthickness=0, borderwidth=0,
@@ -437,11 +432,6 @@ class ChessApp:
         if seq == self.turn_seq:
             self.speak(self.partner.time_out(board, loser, color))
 
-    def change_style(self) -> None:
-        if self.partner:
-            self.partner.style = self.style.get()      # takes effect from the next move
-        self.say_info(f"Analyse : {self.style.get()}.")
-
     # ---------- Chessmate (LLM) ----------
     # All LLM jobs run one after another in llm_executor; their text reaches the window through llm_queue.
     # turn_seq changes at every move of the player and every new game, so a remark that comes too late is dropped.
@@ -486,18 +476,21 @@ class ChessApp:
             self.llm_queue.put(("info", f"Erreur de l'analyse : {e}"))
             quality, facts = None, ""
         since = time.monotonic() - self.last_spoke
-        if not speak_after_player_move(self.policy, self.partner.current_style(), before, move, quality, since, self.rng):
+        if not speak_after_player_move(self.policy, before, move, quality, since, self.rng):
             self.llm_queue.put(("debug", f"se tait après votre coup ({quality or 'qualité inconnue'})"))
             return
         self.speak(self.partner.player_move(before, move, color, quality, facts))
 
     def on_own_move(self, before: chess.Board, move: chess.Move) -> None:
-        if self.partner and self.game.board.is_game_over():      # Chessmate only plays; it talks if its move ends the game
+        if self.partner:
             self.submit(self.own_move_job, self.turn_seq, before, move, not self.game.human_color)
 
     def own_move_job(self, seq: int, before: chess.Board, move: chess.Move, color: chess.Color) -> None:
-        if seq == self.turn_seq and self.llm_ready:
-            self.speak(self.partner.own_move_ends_game(before, move, color))
+        if seq != self.turn_seq or not self.llm_ready:
+            return
+        since = time.monotonic() - self.last_spoke
+        if speak_after_own_move(self.policy, before, move, since, self.rng):    # rarely, or when it ends the game
+            self.speak(self.partner.own_move(before, move, color))
 
     def check_idle(self) -> None:
         if self.closed:

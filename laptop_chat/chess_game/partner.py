@@ -1,18 +1,16 @@
 """Chessmate as a chess partner: one voice and one memory for the whole game.
 
-It is not a commentator, and it does not comment its own moves: it just plays them.
-It decides when to talk about the player's moves (TalkPolicy + the analysis style):
-- "Partenaire": always on a blunder, a check, a mate, a big capture or the end of the game;
-  otherwise only sometimes, and it may then talk about something else entirely;
-- "Coach": more often, and explains why a move is good or bad (and the better move after a mistake);
-- "Analyste": after every move, a deeper analysis (other good moves, likely continuation).
-While the player thinks and nothing happens for 30 to 60 s, it sometimes starts a conversation about anything.
+It is not a commentator: it mostly plays and chats. On its own it:
+- sometimes, not often, says a word about the player's move or its own move (TalkPolicy);
+- while the player thinks and nothing happens for 30 to 60 s, starts a conversation about anything,
+  chess or not.
+When the player asks for it ("analyse", "pourquoi", "quel coup jouer"...), it answers like an analyst; in mode
+"stockfish" it then gets Stockfish's review of the last moves as French facts (facts.py).
 Its tone follows the level of the game (TONES: Débutant ... Expert), and it knows the clocks.
 
 Everything it says, and the player's messages, go into the same Conversation, so it remembers
 what it asked and what was answered. Messages starting with [Partie] or [Silence] are information
-for the LLM, not the player's words. In mode "stockfish" the player's move also comes with
-Stockfish's review as French facts (facts.py).
+for the LLM, not the player's words.
 """
 from __future__ import annotations
 
@@ -23,19 +21,21 @@ from dataclasses import dataclass
 import chess
 
 from chessmate_chat.llm import Conversation, OllamaChat
-from chess_game import french
+from chess_game import french, legality
 from chess_game.analysis import MoveReview
 from chess_game.commentator import MODES
-from chess_game.facts import deep_facts_text, facts_text
+from chess_game.facts import deep_facts_text, facts_text, now_facts_text
 
 BAD = ("gaffe", "erreur")
 
 
 @dataclass
 class TalkPolicy:
-    ordinary_chance: float = 0.3        # chance to say something after an ordinary move of the player ("Partenaire")
-    inaccuracy_chance: float = 0.6      # ... after an inaccuracy (mode stockfish only)
-    min_gap_s: float = 20.0             # no optional remark this soon after the last one
+    move_chance: float = 0.12           # chance to say a word after an ordinary move of the player
+    notable_chance: float = 0.5         # ... after a notable one: a blunder or mistake (mode stockfish), a check,
+                                        #     a big capture or a promotion
+    own_move_chance: float = 0.1        # chance to say a word about its own move
+    min_gap_s: float = 40.0             # no remark on a move this soon after Chessmate last spoke
     idle_min_s: float = 30.0            # while the player thinks, silence before Chessmate may start a
     idle_max_s: float = 60.0            # conversation: a random time between these two...
     idle_chance: float = 0.7            # ...and then it does so only with this chance
@@ -47,37 +47,6 @@ class TalkPolicy:
     def idle_delay(self, rng: random.Random) -> float:
         return rng.uniform(self.idle_min_s, self.idle_max_s)
 
-
-@dataclass(frozen=True)
-class Style:
-    chance: float | None     # chance to talk after an ordinary move; None = TalkPolicy.ordinary_chance
-    always: bool             # talk after every move of the player
-    deep: bool               # add deep_facts_text() to the facts (mode stockfish)
-    must: str                # instruction when Chessmate has to react (blunder, check, ...)
-    may: str                 # instruction for an ordinary move
-    num_predict: int         # maximum answer length (tokens)
-
-
-STYLES = {
-    "Partenaire": Style(
-        chance=None, always=False, deep=False, num_predict=120,
-        must="Réagis à ce coup en une phrase, naturellement, comme un ami qui joue contre lui.",
-        may=("Dis une phrase naturelle si tu en as envie : réagis à ce coup, ou parle de tout autre chose, "
-             "comme un ami pendant une partie. Ne décris pas le coup.")),
-    "Coach": Style(
-        chance=0.6, always=False, deep=False, num_predict=160,
-        must=("Réagis à ce coup en deux phrases au plus : explique simplement pourquoi il est bon ou mauvais "
-              "et, si c'est une erreur, quel coup était meilleur et pourquoi."),
-        may=("En une ou deux phrases, dis ce que ce coup change dans la partie ou donne une idée utile pour la "
-             "suite, avec bienveillance.")),
-    "Analyste": Style(
-        chance=1.0, always=True, deep=True, num_predict=280,
-        must=("Analyse ce coup en trois ou quatre phrases, à l'oral : sa qualité, ce qu'il change dans la "
-              "position, le meilleur coup s'il y en avait un meilleur, et la suite probable. Reste naturel."),
-        may=("Analyse ce coup en trois ou quatre phrases, à l'oral : sa qualité, ce qu'il change dans la "
-             "position, les autres bons coups et la suite probable. Reste naturel.")),
-}
-DEFAULT_STYLE = "Partenaire"
 
 # Chessmate's tone follows the level of the game (game.LEVELS).
 TONES = {
@@ -114,20 +83,38 @@ def event_of(board_before: chess.Board, move: chess.Move) -> str | None:
     return None
 
 
-MUST_TALK = ("fin", "échec", "grosse prise", "promotion")
+NOTABLE = ("échec", "grosse prise", "promotion")
 
 
-def speak_after_player_move(policy: TalkPolicy, style: Style, board_before: chess.Board, move: chess.Move,
+# The end of the game always gets a word; anything else only sometimes, and never soon after the last remark.
+def speak_after_player_move(policy: TalkPolicy, board_before: chess.Board, move: chess.Move,
                             quality: str | None, since_last_s: float, rng: random.Random) -> bool:
     event = event_of(board_before, move)
-    if style.always or event in MUST_TALK or quality in BAD:
+    if event == "fin":
         return True
-    if quality == "imprécision":
-        return rng.random() < max(policy.inaccuracy_chance, style.chance or 0.0)
     if since_last_s < policy.min_gap_s:
         return False
-    chance = policy.ordinary_chance if style.chance is None else style.chance
-    return rng.random() < chance * (1.5 if event else 1.0)
+    notable = event in NOTABLE or quality in BAD
+    return rng.random() < (policy.notable_chance if notable else policy.move_chance)
+
+
+def speak_after_own_move(policy: TalkPolicy, board_before: chess.Board, move: chess.Move,
+                         since_last_s: float, rng: random.Random) -> bool:
+    if event_of(board_before, move) == "fin":
+        return True
+    return since_last_s >= policy.min_gap_s and rng.random() < policy.own_move_chance
+
+
+ANALYSIS_WORDS = ("analyse", "analyser", "explique", "expliquer", "pourquoi", "conseil", "meilleur coup",
+                  "que jouer", "quoi jouer", "je joue quoi", "dois-je", "devrais", "évaluation", "évalue", "position",
+                  "stratégie", "plan", "suite", "bien joué", "mauvais coup", "erreur", "gaffe", "qui gagne",
+                  "qui est mieux", "aide-moi", "aide moi", "comment je", "coup", "roque", "roquer", "je peux",
+                  "puis-je", "possible", "légal", "bouger", "déplacer", "menace", "danger")
+
+
+def wants_analysis(question: str) -> bool:
+    q = question.casefold().replace("’", "'")
+    return any(word in q for word in ANALYSIS_WORDS)
 
 
 def result_words(board: chess.Board, chessmate_color: chess.Color) -> str:
@@ -167,8 +154,27 @@ def game_context(board: chess.Board, chessmate_color: chess.Color, status: str =
 
 FACTS_INTRO = "Ton analyse de ce coup (calculs fiables : ne les contredis pas, ne cite pas de chiffres) :\n"
 IDLE = ("Le joueur réfléchit à son coup et personne n'a rien dit depuis {seconds} secondes. Lance une petite "
-        "question courte sur un sujet de ton choix, pas forcément les échecs (sa journée, ses goûts, une "
-        "curiosité…). Ne repose pas une question déjà posée.")
+        "question courte, de toi-même, sur le sujet de ton choix : la partie ou les échecs en général, ou tout "
+        "autre chose (sa journée, ses goûts, une curiosité…). Varie les sujets et ne repose pas une question "
+        "déjà posée.")
+PLAYER_MOVE = {
+    True: "Réagis à ce coup en une phrase, naturellement, comme un ami qui joue contre lui.",
+    False: ("Dis une petite phrase naturelle sur ce coup ou sur la partie, comme un ami pendant une partie. "
+            "Ne décris pas le coup."),
+}
+OWN_MOVE = ("Dis une petite phrase naturelle sur ton coup, comme un joueur qui parle en jouant (une intention "
+            "vague, une taquinerie…), sans dévoiler ton plan précis.")
+ANALYST = ("Le joueur te demande une analyse : réponds cette fois comme un analyste, à l'oral, en trois à cinq "
+           "phrases. Appuie-toi sur l'analyse fournie (qualité des coups, qui est mieux, meilleurs coups, suite "
+           "probable) et réponds précisément à sa question. Reste naturel, sans liste ni chiffres.")
+RETRY = ("[Partie] Attention, ta réponse propose des coups impossibles dans la position actuelle :\n{problems}\n"
+         "Réécris toute ta réponse pour le joueur, sans ces coups, en ne proposant que des coups possibles. "
+         "Ne t'excuse pas et ne parle pas de cette correction.")
+FALLBACK = "Je préfère ne pas te dire de bêtise : regarde bien quelles pièces peuvent vraiment bouger."
+LEGAL_INTRO = ("Coups possibles du joueur maintenant (ce sont les SEULS coups légaux : si tu lui proposes un coup, "
+               "choisis-le dans cette liste, de préférence le meilleur coup de l'analyse ; tout autre coup est "
+               "impossible, par exemple une pièce bloquée ou un roque empêché) :\n")
+ANALYSIS_INTRO = "Ton analyse (calculs fiables : ne les contredis pas, ne cite pas de chiffres) :\n"
 
 
 class Partner:
@@ -186,22 +192,39 @@ class Partner:
         self.mode = mode
         self.review = review
         self.level = DEFAULT_TONE                     # set by the window at each new game: chooses the tone
-        self.style = DEFAULT_STYLE                    # set by the window, may change during the game
         self.clock: Callable[[], str] | None = None   # set by the window: the clocks, in words
+        self.debug: Callable[[str], None] | None = None   # set by the window: a line for the terminal
         self.conversation = Conversation(self.system_prompt, max_turns=max_turns, timeout_s=3600)
-
-    def current_style(self) -> Style:
-        return STYLES.get(self.style, STYLES[DEFAULT_STYLE])
 
     def analyse(self, board_before: chess.Board, move: chess.Move) -> tuple[str | None, str]:
         if self.mode != "stockfish":
             return None, ""
         review = self.review(board_before, move)
-        facts = facts_text(review, board_before, move)
-        if self.current_style().deep:
-            extra = deep_facts_text(review, board_before, move)
-            facts += ("\n" + extra) if extra else ""
-        return review.quality, facts
+        return review.quality, facts_text(review, board_before, move)
+
+    # In mode stockfish: the player's last move (quality, better moves) and, if Chessmate has answered it,
+    # the position now (who is better, the player's best move, the likely line).
+    def position_facts(self, board: chess.Board, chessmate_color: chess.Color) -> str:
+        if self.mode != "stockfish" or not board.move_stack:
+            return ""
+        parts = []
+        before = board.copy(stack=True)
+        last = before.pop()
+        if board.turn == chessmate_color:          # the last move is the player's
+            review = self.review(before, last)
+            parts.append("Le dernier coup du joueur :\n" + facts_text(review, before, last))
+            extra = deep_facts_text(review, before, last)
+        else:                                      # the last move is Chessmate's
+            if before.move_stack:
+                earlier = before.copy(stack=True)
+                theirs = earlier.pop()
+                review = self.review(earlier, theirs)
+                parts.append("Le dernier coup du joueur (avant ta réponse) :\n"
+                             + facts_text(review, earlier, theirs, reply=False))
+            extra = now_facts_text(self.review(before, last), before, last)
+        if extra:
+            parts.append(extra)
+        return "\n".join(parts)
 
     def system_text(self, board: chess.Board, chessmate_color: chess.Color, status: str = "") -> str:
         tone = TONES.get(self.level, TONES[DEFAULT_TONE])
@@ -222,7 +245,6 @@ class Partner:
 
     def player_move(self, board_before: chess.Board, move: chess.Move, chessmate_color: chess.Color,
                     quality: str | None = None, facts: str = "") -> Iterator[str]:
-        style = self.current_style()
         after = board_before.copy(stack=True)
         after.push(move)
         words = french.move_words(board_before, move)
@@ -231,10 +253,20 @@ class Partner:
             prompt += " " + result_words(after, chessmate_color)
         if facts:
             prompt += "\n" + FACTS_INTRO + facts
-        must = event_of(board_before, move) in MUST_TALK or quality in BAD
-        prompt += "\n" + (style.must if must else style.may)
+        notable = event_of(board_before, move) in NOTABLE + ("fin",) or quality in BAD
+        prompt += "\n" + PLAYER_MOVE[notable]
         memory = f"[Partie] Le joueur a joué : {words}" + (f" ({quality})" if quality else "") + "."
-        yield from self._say(prompt, memory, after, chessmate_color, num_predict=style.num_predict)
+        yield from self._say(prompt, memory, after, chessmate_color)
+
+    def own_move(self, board_before: chess.Board, move: chess.Move, chessmate_color: chess.Color) -> Iterator[str]:
+        after = board_before.copy(stack=True)
+        after.push(move)
+        if after.is_game_over():
+            yield from self.own_move_ends_game(board_before, move, chessmate_color)
+            return
+        words = french.move_words(board_before, move)
+        prompt = f"[Partie] Tu viens de jouer : {words}.\n{OWN_MOVE}"
+        yield from self._say(prompt, f"[Partie] Tu as joué : {words}.", after, chessmate_color)
 
     def own_move_ends_game(self, board_before: chess.Board, move: chess.Move,
                            chessmate_color: chess.Color) -> Iterator[str]:
@@ -254,8 +286,44 @@ class Partner:
         yield from self._say(prompt, "[Silence] Tu poses une petite question.", board, chessmate_color)
 
     def ask(self, question: str, board: chess.Board, chessmate_color: chess.Color, status: str = "") -> Iterator[str]:
-        num_predict = max(self.current_style().num_predict, 150)
-        yield from self._say(question, question, board, chessmate_color, status, num_predict=num_predict)
+        if not wants_analysis(question):
+            yield from self._say(question, question, board, chessmate_color, status, num_predict=150)
+            return
+        try:
+            facts = self.position_facts(board, chessmate_color)
+        except Exception:  # noqa: BLE001 - Stockfish analysis failed: answer without it rather than not at all
+            facts = ""
+        prompt = question + "\n\n[Partie] " + ANALYST + (("\n" + ANALYSIS_INTRO + facts) if facts else "")
+        if board.turn != chessmate_color and not board.is_game_over():
+            prompt += "\n" + LEGAL_INTRO + french.legal_moves_text(board)
+        yield self._checked_answer(prompt, question, board, chessmate_color, status, num_predict=300)
+
+    # An analysis is not streamed: it is written in full, its suggested moves are checked (legality.py), and if
+    # one is impossible the LLM rewrites it once, told why. Still wrong: those sentences are removed.
+    def _checked_answer(self, prompt: str, memory: str, board: chess.Board, chessmate_color: chess.Color,
+                        status: str, num_predict: int) -> str:
+        messages = self.conversation.messages(prompt)
+        messages[0] = {"role": "system", "content": self.system_text(board, chessmate_color, status)}
+        options = {"num_predict": num_predict}
+        player = not chessmate_color
+        text = "".join(self.llm.stream(messages, options=options)).strip()
+        bad = legality.illegal_mentions(text, board, player)
+        if bad:
+            problems = "\n".join(dict.fromkeys(legality.why_illegal(board, player, m) for _, m in bad))
+            self._debug(f"coups impossibles proposés, nouvelle réponse : {', '.join(m.text for _, m in bad)}")
+            retry = messages + [{"role": "assistant", "content": text},
+                                {"role": "user", "content": RETRY.format(problems=problems)}]
+            text = "".join(self.llm.stream(retry, options=options)).strip()
+            bad = legality.illegal_mentions(text, board, player)
+            if bad:
+                self._debug(f"toujours impossibles, phrases retirées : {', '.join(m.text for _, m in bad)}")
+                text = legality.without_sentences(text, [sentence for sentence, _ in bad]) or FALLBACK
+        self.conversation.add(memory, text)
+        return text
+
+    def _debug(self, text: str) -> None:
+        if self.debug:
+            self.debug(text)
 
     def reset(self) -> None:
         self.conversation.reset()

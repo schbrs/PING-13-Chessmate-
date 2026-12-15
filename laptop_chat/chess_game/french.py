@@ -122,6 +122,16 @@ def moves_text(board: chess.Board) -> str:
     return " ".join(out)
 
 
+
+# Every legal move of the side to move, in words, so the LLM never suggests an impossible one
+# (castling through a piece, a blocked pawn...).
+def legal_moves_text(board: chess.Board) -> str:
+    moves = sorted(board.legal_moves, key=lambda m: (ORDER.index(board.piece_type_at(m.from_square)),
+                                                     m.from_square, m.to_square))
+    words = [move_words(board, m) for m in moves]
+    castling = any(board.is_castling(m) for m in moves)
+    return ("; ".join(words) + "." + ("" if castling else " Le roque n'est pas possible maintenant.")) if words else ""
+
 def material(board: chess.Board) -> tuple[int, int]:
     white, black = (sum(VALUE[p] * len(board.pieces(p, c)) for p in VALUE) for c in (chess.WHITE, chess.BLACK))
     return white, black

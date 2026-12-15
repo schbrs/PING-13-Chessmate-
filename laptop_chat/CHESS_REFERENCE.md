@@ -28,20 +28,22 @@ __main__.main()
   ├─ [stockfish] starts a 2nd Stockfish (analysis) ...... game.StockfishEngine + analysis.Analyzer
   ├─ builds Chessmate's voice ........................... commentator.make_llm(cfg, "partner") → partner.Partner
   └─ opens the window ................................... gui.ChessApp(…, partner, TalkPolicy.from_config(cfg["talk"]),
-                                                            level, clock, style, move_delay_s  ← [game])
+                                                            level, clock, move_delay_s  ← [game])
 
 You click a move ─► ChessApp.click_board()
   ├─ Game.play(move) ──► position before the move (chess.Board)
   ├─ on_player_move(before, move) ──► LLM thread: player_move_job()
   │     ├─ [stockfish] Partner.analyse(): Analyzer.review() → facts.facts_text()  (quality + facts)
-  │     ├─ partner.speak_after_player_move() decides: talk or stay quiet
+  │     ├─ partner.speak_after_player_move() decides: talk (rarely) or stay quiet
   │     └─ Partner.player_move() ──► OllamaChat.stream() ──► speak() ──► llm_queue ──► write_talk() ──► panel + terminal
   └─ request_engine_move() ──► engine thread: StockfishEngine.best_move()
         └─ poll_engine(): waits for the move AND move_delay() (~5 s) ──► Game.play(), ChessClock.moved()
-              └─ only if its move ends the game: own_move_job() ──► Partner.own_move_ends_game()
+              └─ own_move_job(): speak_after_own_move() decides (rarely; always at the end) ──► Partner.own_move()
 
 Every 100 ms ─► ChessApp.tick(): redraws the clocks; out of time ──► time_out_job() ──► Partner.time_out()
 Every second ─► ChessApp.check_idle(): your turn, 30–60 s of silence, 70 % ──► idle_job() ──► Partner.start_topic()
+You type ─► ChessApp.ask() ──► ask_job() ──► Partner.ask(): an analysis request ("pourquoi", "analyse"…) gets
+            ANALYST + [stockfish] Partner.position_facts() (Analyzer.review() → facts_text / deep_facts_text / now_facts_text)
 
 You type something ─► ChessApp.ask() ──► LLM thread: ask_job() ──► Partner.ask() ──► panel + terminal
 ```
@@ -97,7 +99,7 @@ Tkinter is only touched from the main thread. The other threads only put message
 3. Unless `--no-llm`:
    - **[stockfish]** In mode `stockfish`, it starts a **second** `StockfishEngine` and an `Analyzer(..., depth=[analysis] depth)`. `Analyzer.review` becomes the `review` function given to the `Partner`.
    - It builds `Partner(make_llm(cfg, "partner"), persona(), [partner] rules, mode, review)`.
-4. Creates `ChessApp(root, engine, partner, TalkPolicy.from_config(cfg["talk"]), level, clock, style, move_delay_s)` (the last four from `[game]`) and runs `root.mainloop()`. **[stockfish]** When the window closes, it closes the analysis Stockfish.
+4. Creates `ChessApp(root, engine, partner, TalkPolicy.from_config(cfg["talk"]), level, clock, move_delay_s)` (the last three from `[game]`) and runs `root.mainloop()`. **[stockfish]** When the window closes, it closes the analysis Stockfish.
 
 **Returns:** the exit code, `0` (OK) or `1` (Stockfish not found), given to `sys.exit()`.
 
@@ -107,12 +109,12 @@ Tkinter is only touched from the main thread. The other threads only put message
 
 **Purpose:** the game window.
 - **From `motor`:** the board, the side panel and the move handling come from the team's prototype (branch `motor`).
-- **New:** the "Chessmate" panel under the board, the background LLM thread, **when Chessmate talks** (after your move, while you think, at the end, when you write to it), the **clocks**, the **move delay**, and the "Cadence" and "Analyse de Chessmate" choices.
+- **New:** the "Chessmate" panel under the board, the background LLM thread, **when Chessmate talks** (sometimes after your move or its own, while you think, at the end, when you write to it), the **clocks**, the **move delay**, and the "Cadence" choice.
 
 **Constants:** `BG`, `PANEL`, `LIGHT`, `DARK`, `SELECT`, `LAST_LIGHT`, `LAST_DARK`, `TEXT`, `MUTED`, `ACCENT` (`str`, hex colours); `UI_FONT`, `UI_FONT_MONO` (DejaVu fonts, installed on Ubuntu).
 
 ### `class ChessApp`
-#### `__init__(root, engine, partner=None, policy=None, level="Débutant", clock="10 min", style="Partenaire", move_delay_s=5.0)`
+#### `__init__(root, engine, partner=None, policy=None, level="Débutant", clock="10 min", move_delay_s=5.0)`
 | Parameter | Type | Meaning |
 |---|---|---|
 | `root` | `tk.Tk` | main window |
@@ -121,7 +123,6 @@ Tkinter is only touched from the main thread. The other threads only put message
 | `policy` | `partner.TalkPolicy \| None` | when it talks; `None` = the defaults |
 | `level` | `str` | key of `game.LEVELS`; an unknown value falls back to `"Débutant"`. Also Chessmate's tone |
 | `clock` | `str` | key of `clock.CONTROLS` (time control at start); unknown → `"10 min"` |
-| `style` | `str` | key of `partner.STYLES` (analysis mode at start); unknown → `"Partenaire"` |
 | `move_delay_s` | `float` | Chessmate plays after about this long |
 
 **Main attributes:**
@@ -137,7 +138,7 @@ Tkinter is only touched from the main thread. The other threads only put message
 | `pending` | `int` | LLM jobs queued or running (no silence question while one is pending) |
 | `turn_seq` | `int` | +1 at each move of yours and each new game; a job started for an older value is dropped |
 | `clock` | `ChessClock \| None` | the clocks of the current game; `None` = no clock |
-| `control`, `style` | `tk.StringVar` | the "Cadence" and "Analyse de Chessmate" choices |
+| `control` | `tk.StringVar` | the "Cadence" choice |
 | `time_loser` | `chess.Color \| None` | who ran out of time |
 | `turn_started` | `float` | when it became your turn (the silence is counted from there) |
 | `move_delay_s`, `engine_started` | `float` | the delay, and when Stockfish was asked for its move |
@@ -150,7 +151,7 @@ Tkinter is only touched from the main thread. The other threads only put message
 **At startup:**
 - it schedules `drain_llm_queue()`;
 - it schedules `tick()` every 100 ms;
-- with a `partner`, it sets `partner.level`, `partner.style` and `partner.clock = clock_sentence`, submits `prepare_llm()` to the LLM thread and schedules `check_idle()` every second.
+- with a `partner`, it sets `partner.level` and `partner.clock = clock_sentence`, submits `prepare_llm()` to the LLM thread and schedules `check_idle()` every second.
 
 #### Board and moves (from `motor`, unchanged unless noted)
 | Method | Parameters | Returns | Role |
@@ -175,7 +176,6 @@ Tkinter is only touched from the main thread. The other threads only put message
 | `tick()` | — | `None` | every 100 ms: shows both clocks ("Vous 4:32", "Chessmate 0:09.4"), highlights the running one (red under 30 s). When one falls to 0: sets `time_loser`, stops the clock, and submits `time_out_job()` |
 | `clock_sentence()` | — | `str`: `"Pendule : il te reste 4 min 12 s, il reste 3 min 05 s au joueur."` or `""` | given to the `Partner` as `partner.clock`, read at every LLM call |
 | `time_out_job(seq, board, loser, color)` | `int`, `chess.Board`, `chess.Color`, `chess.Color` | `None` | LLM thread: `speak(Partner.time_out(…))` |
-| `change_style()` | — | `None` | "Analyse de Chessmate" changed: `partner.style` = the choice, from the next move |
 
 #### Chessmate (new)
 | Method | Parameters | Returns | Runs in | Role |
@@ -184,9 +184,9 @@ Tkinter is only touched from the main thread. The other threads only put message
 | `submit(job, *args)` | `Callable[..., None]`, its arguments | `None` | Tk thread | runs `job(*args)` in the LLM thread, counting it in `pending`; an exception becomes `("info", "Erreur : …")` |
 | `player_active()` | — | `None` | Tk thread | you did something: `last_activity` = now, `idle_asked = False`, new `idle_after` |
 | `on_player_move(before, move)` | `chess.Board` (before), `chess.Move` | `None` | Tk thread | `turn_seq += 1`, `player_active()`, submits `player_move_job()` |
-| `player_move_job(seq, before, move, color)` | `int`, `chess.Board`, `chess.Move`, `chess.Color` (Chessmate's) | `None` | LLM thread | dropped if `seq` is old. **[stockfish]** `Partner.analyse()` (an analysis error is shown, Chessmate goes on without it). Then `speak_after_player_move(policy, partner.current_style(), …)`: if no, `("debug", "se tait après votre coup (…)")`; if yes, `speak(Partner.player_move(…))` |
-| `on_own_move(before, move)` | `chess.Board` (before), `chess.Move` | `None` | Tk thread | submits `own_move_job()` **only if Chessmate's move ends the game**; otherwise Chessmate just plays |
-| `own_move_job(seq, before, move, color)` | same | `None` | LLM thread | `speak(Partner.own_move_ends_game(…))` |
+| `player_move_job(seq, before, move, color)` | `int`, `chess.Board`, `chess.Move`, `chess.Color` (Chessmate's) | `None` | LLM thread | dropped if `seq` is old. **[stockfish]** `Partner.analyse()` (an analysis error is shown, Chessmate goes on without it). Then `speak_after_player_move(policy, …)`: if no, `("debug", "se tait après votre coup (…)")`; if yes, `speak(Partner.player_move(…))` |
+| `on_own_move(before, move)` | `chess.Board` (before), `chess.Move` | `None` | Tk thread | submits `own_move_job()` |
+| `own_move_job(seq, before, move, color)` | same | `None` | LLM thread | dropped if `seq` is old. `speak_after_own_move(policy, …)`: if yes (rarely, always when the move ends the game), `speak(Partner.own_move(…))`; otherwise Chessmate just plays |
 | `check_idle()` | — | `None` | Tk thread, every second | if it is **your turn**, the game goes on, the silence since `max(last_activity, last_spoke, turn_started)` ≥ `idle_after`, nothing is pending and `idle_asked` is `False`: `idle_asked = True`, then with chance `idle_chance` submits `idle_job()` (else a `"debug"` line) |
 | `idle_job(seq, board, color, quiet)` | `int`, `chess.Board`, `chess.Color`, `float` (seconds of silence) | `None` | LLM thread | `speak(Partner.start_topic(…))` unless `seq` is old |
 | `ask()` | — (reads `question`) | `None` | Tk thread | empty or no `partner`: nothing. Not ready: info message. Otherwise `player_active()`, puts `("you", question)`, submits `ask_job()` with a copy of the board |
@@ -349,38 +349,29 @@ Finds the Stockfish executable. It looks, in this order:
 
 ## 5b. `chess_game/partner.py` — Chessmate as a chess partner
 
-**Purpose:** Chessmate's voice in the game. It is not a commentator: it decides when to talk about your moves, never comments its own (it just plays them), may talk about something else, and keeps **one memory** (its remarks, its questions, your messages). Its analysis mode (`STYLES`) and its tone (`TONES`, from the level) can change during the game. Messages starting with `[Partie]` or `[Silence]` are information for the LLM, not your words; the `[partner] rules` say so.
+**Purpose:** Chessmate's voice in the game. It is not a commentator: it mostly plays and chats. Sometimes, not often, it says a word about your move or its own; while you think it starts conversations by itself, about chess or anything else; when you ask for it, it answers **like an analyst**. It keeps **one memory** (its remarks, its questions, your messages). Its tone (`TONES`, from the level) changes with each new game. Messages starting with `[Partie]` or `[Silence]` are information for the LLM, not your words; the `[partner] rules` say so.
 
-**Constants:** `BAD = ("gaffe", "erreur")`; `MUST_TALK = ("fin", "échec", "grosse prise", "promotion")`; `FACTS_INTRO` **[stockfish]**; `IDLE` (you are thinking, `{seconds}` of silence: ask a small question about anything).
+**Constants:**
+- `BAD = ("gaffe", "erreur")`; `NOTABLE = ("échec", "grosse prise", "promotion")`;
+- `FACTS_INTRO` **[stockfish]** (facts after your move), `ANALYSIS_INTRO` **[stockfish]** (facts for an analysis);
+- `IDLE` (you are thinking, `{seconds}` of silence: start a conversation about the game, chess or anything else);
+- `PLAYER_MOVE[notable]` (react in one sentence / a small natural sentence about the move or the game), `OWN_MOVE` (a small sentence about its own move, without revealing its plan), `ANALYST` (answer like an analyst, 3–5 sentences, from the facts);
+- `ANALYSIS_WORDS`: what makes a message an analysis request ("analyse", "pourquoi", "explique", "conseil", "meilleur coup", "je joue quoi", "qui est mieux", "erreur"…).
 
-### `@dataclass TalkPolicy` — when Chessmate talks (`[talk]`)
+### `@dataclass TalkPolicy` — when Chessmate talks on its own (`[talk]`)
 | Field | Type | Default | Meaning |
 |---|---|---|---|
-| `ordinary_chance` | `float` | 0.3 | chance to talk after an ordinary move of yours, in style *Partenaire* |
-| `inaccuracy_chance` | `float` | 0.6 | **[stockfish]** after an inaccuracy |
-| `min_gap_s` | `float` | 20 | no optional remark sooner than this after the last one |
-| `idle_min_s`, `idle_max_s` | `float` | 30, 60 | while you think: silence before it may ask a question, random between the two |
-| `idle_chance` | `float` | 0.7 | then it asks only with this chance |
+| `move_chance` | `float` | 0.12 | chance of a word after an ordinary move of yours |
+| `notable_chance` | `float` | 0.5 | … after a blunder or mistake **[stockfish]**, a check, a big capture or a promotion |
+| `own_move_chance` | `float` | 0.1 | chance of a word about its own move |
+| `min_gap_s` | `float` | 40 | no remark on a move sooner than this after it last spoke (the end of the game excepted) |
+| `idle_min_s`, `idle_max_s` | `float` | 30, 60 | while you think: silence before it may start a conversation, random between the two |
+| `idle_chance` | `float` | 0.7 | then it does so only with this chance |
 
 | Method | Parameters | Returns | Used by |
 |---|---|---|---|
 | `from_config(section)` (class method) | `dict` (`[talk]` of the TOML) | `TalkPolicy`; unknown keys are ignored, values become `float` | `__main__.main()` |
 | `idle_delay(rng)` | `random.Random` | `float`, uniform between `idle_min_s` and `idle_max_s` | `ChessApp.player_active()` |
-
-### `@dataclass(frozen=True) Style` and `STYLES` — the analysis modes
-| Field | Type | Meaning |
-|---|---|---|
-| `chance` | `float \| None` | chance to talk after an ordinary move; `None` = `TalkPolicy.ordinary_chance` |
-| `always` | `bool` | talk after every move of yours |
-| `deep` | `bool` | **[stockfish]** add `facts.deep_facts_text()` to the facts |
-| `must`, `may` | `str` | instruction added to the prompt when it must react (blunder, check…) / for an ordinary move |
-| `num_predict` | `int` | maximum answer length (tokens) |
-
-| `STYLES` key | chance | always | deep | num_predict | What it does |
-|---|---|---|---|---|---|
-| `"Partenaire"` (`DEFAULT_STYLE`) | policy (0.3) | no | no | 120 | one sentence; for ordinary moves it may change subject |
-| `"Coach"` | 0.6 | no | no | 160 | explains why a move is good or bad, and the better move after a mistake |
-| `"Analyste"` | 1.0 | yes | yes | 280 | 3–4 sentences after every move: quality, what changes, better move, likely continuation |
 
 ### `TONES` — the tone per level
 `dict[str, str]`, one instruction per key of `game.LEVELS` (`DEFAULT_TONE = "Débutant"`): *Débutant* patient, encouraging, simple words, basic ideas; *Intermédiaire* friendly, a bit teasing, common chess terms; *Avancé* technical, as an equal; *Expert* concise, technical, competitive. Added to the system prompt as "Ton à adopter (niveau …) : …".
@@ -388,8 +379,10 @@ Finds the Stockfish executable. It looks, in this order:
 ### Functions
 | Function | Parameters | Returns | Used by |
 |---|---|---|---|
-| `event_of(board_before, move)` | `chess.Board`, `chess.Move` | `str \| None`: `"fin"` (game over), `"échec"`, `"grosse prise"` (queen or rook taken), `"promotion"`, `"prise"`, `"roque"`, or `None` | `speak_after_player_move()`, `Partner.player_move()` |
-| `speak_after_player_move(policy, style, board_before, move, quality, since_last_s, rng)` | `TalkPolicy`, `Style`, `chess.Board`, `chess.Move`, `str \| None` (**[stockfish]** quality), `float` (s since Chessmate last spoke), `random.Random` | `bool`. **Always** `True` if `style.always`, for `MUST_TALK` events and `BAD` qualities. Inaccuracy: the larger of `inaccuracy_chance` and `style.chance`. Otherwise `False` within `min_gap_s`, else the style's chance (×1.5 for a capture or castling) | `ChessApp.player_move_job()` |
+| `event_of(board_before, move)` | `chess.Board`, `chess.Move` | `str \| None`: `"fin"` (game over), `"échec"`, `"grosse prise"` (queen or rook taken), `"promotion"`, `"prise"`, `"roque"`, or `None` | `speak_after_player_move()`, `speak_after_own_move()`, `Partner.player_move()` |
+| `speak_after_player_move(policy, board_before, move, quality, since_last_s, rng)` | `TalkPolicy`, `chess.Board`, `chess.Move`, `str \| None` (**[stockfish]** quality), `float` (s since Chessmate last spoke), `random.Random` | `bool`. **Always** `True` if the move ends the game. Otherwise `False` within `min_gap_s`, else `notable_chance` for a `NOTABLE` event or a `BAD` quality, `move_chance` for the rest | `ChessApp.player_move_job()` |
+| `speak_after_own_move(policy, board_before, move, since_last_s, rng)` | `TalkPolicy`, `chess.Board`, `chess.Move`, `float`, `random.Random` | `bool`. **Always** `True` if the move ends the game; otherwise `False` within `min_gap_s`, else `own_move_chance` | `ChessApp.own_move_job()` |
+| `wants_analysis(question)` | `str` | `bool`: the message contains one of `ANALYSIS_WORDS` (case and apostrophe insensitive) | `Partner.ask()` |
 | `result_words(board, chessmate_color)` | `chess.Board`, `chess.Color` | `str`: `"La partie est finie (échec et mat) : tu as gagné."`, `"… le joueur a gagné."`, `"La partie est finie : match nul."`, or `""` | `game_context()`, `Partner.player_move()`, `own_move_ends_game()` |
 | `time_out_words(loser, chessmate_color)` | `chess.Color`, `chess.Color` | `str`: `"La partie est finie : le temps du joueur est écoulé, tu as gagné au temps."` or `"… ton temps est écoulé, le joueur a gagné au temps."` | `Partner.time_out()`, `ChessApp.ask()` |
 | `game_context(board, chessmate_color, status="", clock="")` | `chess.Board`, `chess.Color`, `str` (replaces the turn/result line), `str` (clock sentence) | `str`: which side Chessmate plays, `french.OWNERSHIP_RULE`, every move with its owner, each side's last move, "Tes pièces" / "Pièces du joueur", whose turn it is (or `status`, or the result), the clocks, the FEN | `Partner.system_text()` |
@@ -400,7 +393,7 @@ Finds the Stockfish executable. It looks, in this order:
 |---|---|---|
 | `llm` | `OllamaChat` | the `[partner]` model |
 | `persona` | `str` | `commentator.persona()`: the voice chat's persona |
-| `rules` | `str` | `[partner] rules`: a friend playing against you, not a commentator, doesn't comment its own moves |
+| `rules` | `str` | `[partner] rules`: a friend playing against you, not a commentator; mostly silent on moves; an analyst when asked |
 | `mode` | `str` | one of `MODES`; anything else raises `ValueError` |
 | `review` **[stockfish]** | `Callable[[chess.Board, chess.Move], MoveReview] \| None` | `Analyzer.review`. Required in mode `stockfish` |
 | `max_turns` | `int` | exchanges kept in memory |
@@ -410,23 +403,45 @@ Finds the Stockfish executable. It looks, in this order:
 - `conversation: Conversation` (the one memory, forgotten after 1 h of silence);
 - set by the window, read at every call:
   - `level: str` (tone);
-  - `style: str` (analysis mode);
+  - `debug: Callable[[str], None] | None` (a line for the terminal, e.g. a corrected analysis);
   - `clock: Callable[[], str] | None` (clock sentence).
 
 | Method | Parameters | Returns | Where the result goes |
 |---|---|---|---|
-| `current_style()` | — | `Style`: `STYLES[style]`, or *Partenaire* if unknown | `analyse()`, `player_move()`, `ask()`, `ChessApp.player_move_job()` |
-| `analyse(board_before, move)` | `chess.Board`, `chess.Move` | `tuple[str \| None, str]`: **[stockfish]** (quality, `facts_text()` + `deep_facts_text()` in a deep style); `(None, "")` in mode alone | `ChessApp.player_move_job()` |
+| `analyse(board_before, move)` | `chess.Board`, `chess.Move` | `tuple[str \| None, str]`: **[stockfish]** (quality, `facts_text()`); `(None, "")` in mode alone | `ChessApp.player_move_job()` |
+| `position_facts(board, chessmate_color)` | `chess.Board` (now), `chess.Color` | `str`, **[stockfish]** only (`""` in mode alone or before the first move). If the last move is yours: "Le dernier coup du joueur :" + `facts_text()` + `deep_facts_text()` (1 review). If Chessmate has answered: "Le dernier coup du joueur (avant ta réponse) :" + `facts_text(…, reply=False)`, then `now_facts_text()` from the review of Chessmate's move (2 reviews, ~0.2–1 s) | `ask()` |
 | `system_text(board, chessmate_color, status="")` | `chess.Board`, `chess.Color`, `str` | `str`: system prompt + "Ton à adopter (niveau …)" + `game_context(…, clock())` | `_say()` |
-| `player_move(board_before, move, chessmate_color, quality=None, facts="")` | `chess.Board`, `chess.Move`, `chess.Color`, `str \| None`, `str` | `Iterator[str]`. Prompt: `"[Partie] Le joueur vient de jouer : <words>."`, the result if the game is over, **[stockfish]** `FACTS_INTRO` + facts, then the style's `must` or `may`; answer length `style.num_predict`. **Remembered** as `"[Partie] Le joueur a joué : <words> (<quality>)."`: the facts are not kept | `ChessApp.speak()` |
-| `own_move_ends_game(board_before, move, chessmate_color)` | `chess.Board`, `chess.Move`, `chess.Color` | `Iterator[str]`: one sentence when Chessmate's move ends the game | `ChessApp.speak()` |
+| `player_move(board_before, move, chessmate_color, quality=None, facts="")` | `chess.Board`, `chess.Move`, `chess.Color`, `str \| None`, `str` | `Iterator[str]`. Prompt: `"[Partie] Le joueur vient de jouer : <words>."`, the result if the game is over, **[stockfish]** `FACTS_INTRO` + facts, then `PLAYER_MOVE[notable]` (`notable`: the end, a `NOTABLE` event or a `BAD` quality). **Remembered** as `"[Partie] Le joueur a joué : <words> (<quality>)."`: the facts are not kept | `ChessApp.speak()` |
+| `own_move(board_before, move, chessmate_color)` | `chess.Board`, `chess.Move`, `chess.Color` | `Iterator[str]`: `"[Partie] Tu viens de jouer : <words>."` + `OWN_MOVE`; remembered as `"[Partie] Tu as joué : <words>."`. If the move ends the game, `own_move_ends_game()` instead | `ChessApp.speak()` |
+| `own_move_ends_game(board_before, move, chessmate_color)` | `chess.Board`, `chess.Move`, `chess.Color` | `Iterator[str]`: one sentence when Chessmate's move ends the game | `own_move()` |
 | `time_out(board, loser, chessmate_color)` | `chess.Board`, `chess.Color`, `chess.Color` | `Iterator[str]`: one sentence on the loss on time; the game state says it too | `ChessApp.speak()` |
 | `start_topic(board, chessmate_color, seconds)` | `chess.Board`, `chess.Color`, `float` | `Iterator[str]`: `"[Silence] "` + `IDLE`. Remembered as `"[Silence] Tu poses une petite question."` | `ChessApp.speak()` |
-| `ask(question, board, chessmate_color, status="")` | `str`, `chess.Board`, `chess.Color`, `str` | `Iterator[str]`: the answer to what you typed (at least 150 tokens allowed) | `ChessApp.speak()` |
+| `ask(question, board, chessmate_color, status="")` | `str`, `chess.Board`, `chess.Color`, `str` | `Iterator[str]`: the answer to what you typed (150 tokens max). If `wants_analysis(question)`: the prompt adds `"[Partie] "` + `ANALYST` and **[stockfish]** `ANALYSIS_INTRO` + `position_facts()` (an analysis error gives no facts, not an error), and on your turn `LEGAL_INTRO` + `french.legal_moves_text()` (the only moves it may suggest), 300 tokens max. **Not streamed**: `_checked_answer()` returns the whole answer as one piece. **Remembered** as the question only, not the facts | `ChessApp.speak()` |
+| `_checked_answer(prompt, memory, board, chessmate_color, status, num_predict)` | `str`, `str`, `chess.Board`, `chess.Color`, `str`, `int` | `str`: writes the answer in full, then `legality.illegal_mentions()`. If a suggested move is impossible: `debug` line, one retry with the answer and `RETRY` (the reasons from `legality.why_illegal()`); still impossible: `legality.without_sentences()`, or `FALLBACK` if nothing is left. Remembers (`memory`, final answer) | `ask()` |
 | `reset()` | — | `None` | empties the memory (new game) |
 | `_say(prompt, memory, board, chessmate_color, status="", num_predict=None)` | `str`, `str`, `chess.Board`, `chess.Color`, `str`, `int \| None` | `Iterator[str]`: sends `system_text()` + memory + `prompt`, streams the reply, then stores (`memory`, reply) | the methods above |
 
 All of them raise `LlmError` if Ollama fails; `ChessApp.speak()` shows it.
+
+---
+
+## 5d. `chess_game/legality.py` — are the suggested moves legal?
+
+**Purpose:** the LLM writes moves in French words; this module finds them in its answer and checks them with python-chess (exact, instant). Used only for analysis answers (`Partner._checked_answer()`).
+
+**What is not checked** (so no false alarms): a sentence with a negation, an impossibility or the past (`NOT_A_SUGGESTION`: "ne", "pas", "impossible", "bloqué", "aurait", "as joué"…); what comes after "puis", "ensuite", "après", "prépare", "pour pouvoir"… (`LATER`: a later step of a plan); a piece named on the square where it already stands ("ton fou en f1", a description). A move legal for **either** side passes (Chessmate may talk about its own options). Moves written without a square ("pousse ton pion") cannot be checked.
+
+| Name | Parameters | Returns |
+|---|---|---|
+| `Mention` (dataclass) | `text`, `piece`, `to`, `origin`, `castle` | one suggested move: piece type, target square, optional origin ("de g1"), or castling (`"petit"`, `"grand"`, `""`) |
+| `find_mentions(text)` | `str` | `list[tuple[str, Mention]]`: (sentence, move) for "<pièce> [de c1] … en/sur/vers <case>", "prend … en <case>", "(petit/grand) roque(r)" |
+| `side_to_move(board, color)` | `chess.Board`, `chess.Color` | a copy with `color` to move (null move if needed) |
+| `is_legal_for(board, color, mention)` | `chess.Board`, `chess.Color`, `Mention` | `bool`: some legal move of `color` matches |
+| `describes_position(board, mention)` | `chess.Board`, `Mention` | `bool`: that piece already stands there |
+| `illegal_mentions(text, board, player_color)` | `str`, `chess.Board`, `chess.Color` | `list[tuple[str, Mention]]`: the impossible suggestions |
+| `castle_reason(board, color, kingside)` | `chess.Board`, `chess.Color`, `bool` | `str`: "le roi ou cette tour a déjà bougé", "il y a encore des pièces entre le roi et la tour (fou en f1)", or "le roi est en échec ou passerait par une case attaquée" |
+| `why_illegal(board, player_color, mention)` | `chess.Board`, `chess.Color`, `Mention` | `str` for the retry prompt: the castling reason, or "aucun pion ne peut faire ce coup. Coups possibles de ce type de pièce : …" |
+| `without_sentences(text, sentences)` | `str`, `list[str]` | `str`: the text without those sentences |
 
 ---
 
@@ -476,6 +491,7 @@ All of them raise `LlmError` if Ollama fails; `ChessApp.speak()` shows it.
 | `move_words(board, move)` | `chess.Board` (**before** the move), `chess.Move` | `str`, e.g. `"cavalier de g1 en f3"`, `"pion de e4 prend le pion en d5"`, `"cavalier de c6 prend la dame en d4"`, `"petit roque"` / `"grand roque"`, `"pion de e5 prend le pion en passant, en d6"`, `"…, promu en dame"`. Ends with `", échec"`, `", échec et mat"` or `", pat"` when relevant. Raises `ValueError` if no piece is on the start square | `position_context()`, `facts_text()` |
 | `pieces_of(board, color)` | `chess.Board`, `chess.Color` | `str`: one side's pieces, `"roi e1, dame d1, tours a1 et h1, …"` | `pieces_text()`, `owned_pieces_text()` |
 | `pieces_text(board)` | `chess.Board` | `str`, 2 lines: `"Blancs : roi e1, …"` and `"Noirs : …"` | tests |
+| `legal_moves_text(board)` | `chess.Board` | `str`: every legal move of the side to move in words, separated by "; ", plus "Le roque n'est pas possible maintenant." when it isn't; `""` if none | `Partner.ask()` (advice) |
 | `moves_text(board)` | `chess.Board` | `str`, numbered moves in standard (English) notation: `"1. e4 e5 2. Nf3"`. `"1... Kd7"` if the start position has Black to move; `""` if no moves | tests |
 | `owner(color, chessmate_color)` | `chess.Color`, `chess.Color` | `str`: `"toi (Noirs)"` if `color` is Chessmate's, else `"le joueur (Blancs)"` | `owned_moves_text()` |
 | `owned_pieces_text(board, chessmate_color)` | `chess.Board`, `chess.Color` | `str`, 2 lines: `"Tes pièces (Noirs) : …"` and `"Pièces du joueur (Blancs) : …"` | `position_context()`, `partner.game_context()` |
@@ -585,31 +601,41 @@ The subject and the verbs "être", "pouvoir", "avoir" for a side: `("les Blancs"
 
 **Used by:** `facts_text()`.
 
-### `facts_text(review, board_before, move) -> str`
+### `facts_text(review, board_before, move, reply=True) -> str`
 | Parameter | Type | Meaning |
 |---|---|---|
 | `review` | `MoveReview` | from `Analyzer.review()` (game) or `positions_truth.json` (benchmark) |
 | `board_before` | `chess.Board` | position before the move |
 | `move` | `chess.Move` | the move |
+| `reply` | `bool` | `False` leaves out Chessmate's best answer (it has already answered) |
 
 **Returns:** 5 to 7 lines. The move reviewed is always **the player's**, so Chessmate is the other colour (`me = not board_before.turn`) and the sides are named "tu (…)" / "le joueur (…)":
 - `Qualité du coup du joueur : …`
 - `Avant son coup : …`
 - `Après son coup : …`: "la partie est nulle par pat (tu ne peux plus bouger…)" if the move stalemates;
 - `Le meilleur coup du joueur aurait été : …`: only when the move was not `meilleur`/`bon`;
-- `Ta meilleure réponse possible maintenant (ne promets pas de la jouer) : …`: if the game goes on. Chessmate's own best answer; at a low level the game may play another move, hence "ne promets pas";
+- `Ta meilleure réponse possible maintenant (ne promets pas de la jouer) : …`: if the game goes on and `reply`. Chessmate's own best answer; at a low level the game may play another move, hence "ne promets pas";
 - `Matériel après son coup : …`
 - `Phase de jeu : …`
 
-**Goes to:** `Commentator.facts()` (benchmark) and `Partner.analyse()` (game).
+**Goes to:** `Commentator.facts()` (benchmark), `Partner.analyse()` and `Partner.position_facts()` (game).
 
 ### `deep_facts_text(review, board_before, move) -> str`
-Same parameters. Extra lines for the *Analyste* mode (`""` if nothing to add):
+Same parameters. Extra lines when you ask for an analysis (`""` if nothing to add):
 - `Le coup le plus précis aurait été : …` (a good move that was not Stockfish's first choice);
 - `Autres bons coups qu'il avait : …` (or `Les bons coups étaient : …` if the move played was not one of them), from `good_moves`;
 - `Suite probable (si chacun joue au mieux) : tu joues …, puis le joueur joue …`, from `pv_after`, each move with its owner.
 
-**Goes to:** `Partner.analyse()` when `current_style().deep`.
+**Goes to:** `Partner.position_facts()` when the last move is yours.
+
+### `now_facts_text(review, board_before, move) -> str`
+Same parameters, but the move reviewed is **Chessmate's** (`me = board_before.turn`). The position now:
+- `Position maintenant : …` (`eval_words` after the move);
+- `Le meilleur coup du joueur maintenant : …` (first move of `pv_after`);
+- `Suite probable (si chacun joue au mieux) : le joueur joue …, puis tu joues …`;
+- `Matériel : …`, `Phase de jeu : …`.
+
+**Goes to:** `Partner.position_facts()` when Chessmate has answered your last move.
 
 ---
 
@@ -804,7 +830,7 @@ Every Ollama problem (unreachable, HTTP error, invalid data, stream cut) is rais
 - `[talk]`: the `TalkPolicy` numbers (chances, `min_gap_s`, `idle_min_s`, `idle_max_s`, `idle_chance`);
 - `[commentator]`: the same, plus `system_prompt`;
 - **[stockfish]** `[analysis]`: depth;
-- `[game]`: level, clock, analysis_style, move_delay_s (starting values of the window).
+- `[game]`: level, clock, move_delay_s (starting values of the window).
 
 ## 14. Scripts
 
@@ -819,7 +845,7 @@ Every Ollama problem (unreachable, HTTP error, invalid data, stream cut) is rais
 |---|---|
 | `tests/test_chess.py` (14) | French descriptions, win chances and quality, the truth file, Stockfish review (real Stockfish, skipped if absent), `Game.play`, scoring, prompts and who played each move, the commentator against a fake Ollama, JSON parsing, `loaded_models`/options, the benchmark end to end |
 | `tests/test_chess_stockfish.py` **[stockfish]** (6) | evaluation in words, facts for a blunder, a good move and a stalemate, the analysis run once for the comment and the quiz, live analysis with the real Stockfish, the benchmark in both modes |
-| `tests/test_partner.py` (14) | the talk rules and the analysis styles, `TalkPolicy`, the clock, the deep facts, one memory and no own-move remarks, tone / style / clock changing live, the analyst's facts not remembered, end by mate or time, a tone for every level |
+| `tests/test_partner.py` (19) | events, the talk rules (rare remarks on your moves and its own, always at the end), analysis requests, `TalkPolicy`, the clock, the deep and "now" facts, one memory with an own-move remark, tone and clock changing live, analysis on demand with and without Stockfish (facts not remembered), advice from legal moves only, the legality check and the rewrite of an analysis, end by mate or time, a tone for every level |
 | `tests/conftest.py` | `FakeOllama`: a small HTTP server standing in for Ollama (`/api/tags`, `/api/ps`, `/api/chat`); `replies(payload)` chooses the answer from the request |
 
 Run them with `python -m pytest tests` from `laptop_chat/`. They need no GPU and no Ollama.
