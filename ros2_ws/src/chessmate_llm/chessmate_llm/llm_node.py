@@ -4,16 +4,18 @@ Abonnements
   /chessmate/asr/text      std_msgs/String  JSON de chessmate_voice {"text", "confidence"}
                                             (du texte brut est aussi accepté)
   /chessmate/llm/context   std_msgs/String  (optionnel) contexte de partie,
-                                            ex. "Je joue les blancs. Dernier coup adverse : Cf6."
+                                            ex. "Tu joues les noirs. Coup 3. Le joueur a joué..."
+  /chessmate/llm/event     std_msgs/String  JSON {"text", "priority", "fixed"} : événement de partie
+                                            à commenter sans qu'on parle au robot (voir chat_session.py)
 Publications
   /chessmate/llm/reply     std_msgs/String  réponse texte
+
 Services
   ~/reset_history          std_srvs/Trigger vide l'historique de conversation
+
+La logique de conversation (historique, priorités, délai) est dans chat_session.py, sans ROS.
 """
-import queue
-import threading
-import time
-from collections import deque
+import json
 
 import rclpy
 from rclpy.node import Node
@@ -21,7 +23,26 @@ from std_msgs.msg import String
 from std_srvs.srv import Trigger
 
 from chessmate_llm.asr_input import parse_asr_message
-from chessmate_llm.ollama_client import OllamaClient, OllamaError, resolve_host
+from chessmate_llm.chat_session import ChatSession
+from chessmate_llm.ollama_client import OllamaClient, resolve_host
+
+
+def parse_event_message(data):
+    """JSON {"text", "priority", "fixed"} de /chessmate/llm/event, ou texte brut (priorité 1)."""
+    raw = (data or '').strip()
+    if raw.startswith('{'):
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError:
+            return raw, 1, False
+        if not isinstance(payload, dict):
+            return '', 0, False
+        try:
+            priority = int(payload.get('priority', 1))
+        except (TypeError, ValueError):
+            priority = 1
+        return str(payload.get('text', '')).strip(), priority, bool(payload.get('fixed', False))
+    return raw, 1, False
 
 
 class LlmNode(Node):
@@ -34,7 +55,9 @@ class LlmNode(Node):
         p('system_prompt', 'Tu es Chessmate, un robot humanoïde qui joue aux échecs. '
                            'Réponds en français, en une ou deux phrases courtes.')
         p('max_history_turns', 6)        # nb d'échanges (question+réponse) gardés
+        p('max_event_turns', 2)          # nb de commentaires d'événements gardés en plus
         p('history_timeout_s', 300.0)    # oubli de l'historique après 5 min de silence
+        p('comment_cooldown_s', 20.0)    # délai min. entre deux commentaires spontanés
         p('timeout_s', 60.0)
         p('temperature', 0.7)
         p('num_predict', 120)            # longueur max de la réponse (tokens)
@@ -47,11 +70,12 @@ class LlmNode(Node):
         p('error_reply', "Désolé, je n'arrive pas à réfléchir pour le moment.")
         p('input_topic', '/chessmate/asr/text')
         p('context_topic', '/chessmate/llm/context')
+        p('event_topic', '/chessmate/llm/event')
         p('reply_topic', '/chessmate/llm/reply')
 
         g = lambda n: self.get_parameter(n).value  # noqa: E731
         think = str(g('think')).lower()
-        self.client = OllamaClient(
+        client = OllamaClient(
             host=resolve_host(g('ollama_host')),
             model=g('model'),
             timeout=float(g('timeout_s')),
@@ -60,103 +84,56 @@ class LlmNode(Node):
                      'num_predict': int(g('num_predict'))},
             think=None if think == 'auto' else think == 'true',
         )
-        self.system_prompt = g('system_prompt')
-        self.max_turns = int(g('max_history_turns'))
-        self.history_timeout = float(g('history_timeout_s'))
         self.min_chars = int(g('min_chars'))
         self.min_confidence = float(g('min_confidence'))
-        self.error_reply = g('error_reply')
-
-        self.history = deque(maxlen=2 * self.max_turns)
-        self.last_exchange = 0.0
-        self.game_context = ''
-        self.lock = threading.Lock()
-        self.jobs = queue.Queue(maxsize=max(1, int(g('queue_size'))))
 
         self.pub_reply = self.create_publisher(String, g('reply_topic'), 10)
+        self.session = ChatSession(
+            client, g('system_prompt'),
+            max_history_turns=g('max_history_turns'),
+            max_event_turns=g('max_event_turns'),
+            history_timeout_s=g('history_timeout_s'),
+            comment_cooldown_s=g('comment_cooldown_s'),
+            queue_size=g('queue_size'),
+            error_reply=g('error_reply'),
+            on_reply=lambda text, _dt, _kind: self.pub_reply.publish(String(data=text)),
+            log=self.write_log,
+        )
         self.create_subscription(String, g('input_topic'), self.on_text, 10)
         self.create_subscription(String, g('context_topic'), self.on_context, 10)
+        self.create_subscription(String, g('event_topic'), self.on_event, 10)
         self.create_service(Trigger, '~/reset_history', self.on_reset)
 
-        self.worker = threading.Thread(target=self.run_worker, daemon=True)
-        self.worker.start()
-        if g('warmup'):
-            threading.Thread(target=self.do_warmup, daemon=True).start()
-
+        self.session.start(warmup=bool(g('warmup')))
         self.get_logger().info(
-            f"Prêt : {g('input_topic')} -> {self.client.model}@{self.client.host} "
+            f"Prêt : {g('input_topic')} + {g('event_topic')} -> {client.model}@{client.host} "
             f"-> {g('reply_topic')}")
+
+    def write_log(self, level, message):
+        logger = self.get_logger()
+        {'warn': logger.warn, 'error': logger.error}.get(level, logger.info)(message)
 
     # ---------- callbacks ROS ----------
     def on_text(self, msg):
         text = parse_asr_message(msg.data, self.min_confidence)
         if not text or len(text) < self.min_chars:
             return
-        try:
-            self.jobs.put_nowait(text)
-        except queue.Full:
-            dropped = self.jobs.get_nowait()
-            self.get_logger().warn(f'File pleine, phrase ignorée : "{dropped}"')
-            self.jobs.put_nowait(text)
+        self.session.on_user_text(text)
 
     def on_context(self, msg):
-        with self.lock:
-            self.game_context = msg.data.strip()
+        self.session.set_context(msg.data)
+
+    def on_event(self, msg):
+        text, priority, fixed = parse_event_message(msg.data)
+        if text:
+            self.session.on_event(text, priority, fixed)
 
     def on_reset(self, _req, res):
-        with self.lock:
-            self.history.clear()
+        self.session.reset_history()
         res.success = True
         res.message = 'Historique effacé'
         self.get_logger().info(res.message)
         return res
-
-    # ---------- travail LLM (thread dédié, ne bloque pas rclpy) ----------
-    def do_warmup(self):
-        t0 = time.monotonic()
-        try:
-            self.client.warmup()
-            self.get_logger().info(
-                f'Modèle {self.client.model} chargé ({time.monotonic() - t0:.1f} s)')
-        except OllamaError as e:
-            self.get_logger().error(f'Préchargement impossible : {e}')
-
-    def build_messages(self, user_text):
-        with self.lock:
-            if self.last_exchange and time.monotonic() - self.last_exchange > self.history_timeout:
-                self.history.clear()
-            system = self.system_prompt
-            if self.game_context:
-                system += f'\n\nContexte actuel de la partie : {self.game_context}'
-            return ([{'role': 'system', 'content': system}]
-                    + list(self.history)
-                    + [{'role': 'user', 'content': user_text}])
-
-    def run_worker(self):
-        while rclpy.ok():
-            try:
-                text = self.jobs.get(timeout=0.5)
-            except queue.Empty:
-                continue
-            self.get_logger().info(f'Entendu : "{text}"')
-            t0 = time.monotonic()
-            try:
-                raw = self.client.chat(self.build_messages(text))
-            except OllamaError as e:
-                self.get_logger().error(str(e))
-                if self.error_reply:
-                    self.pub_reply.publish(String(data=self.error_reply))
-                continue
-
-            reply = raw.strip()
-            with self.lock:
-                self.history.append({'role': 'user', 'content': text})
-                self.history.append({'role': 'assistant', 'content': reply})
-                self.last_exchange = time.monotonic()
-            self.get_logger().info(
-                f'Réponse ({time.monotonic() - t0:.1f} s) : "{reply}"')
-            if reply:
-                self.pub_reply.publish(String(data=reply))
 
 
 def main(args=None):
@@ -167,6 +144,7 @@ def main(args=None):
     except KeyboardInterrupt:
         pass
     finally:
+        node.session.stop()
         node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()

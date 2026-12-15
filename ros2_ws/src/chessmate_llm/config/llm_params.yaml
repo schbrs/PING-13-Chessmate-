@@ -15,11 +15,14 @@ chessmate_llm:
     temperature: 0.3            # bas = moins d'erreurs et d'inventions (0.7 testé : trop d'erreurs)
     num_predict: 120            # plafond de sécurité ; la longueur est surtout réglée par le prompt
     max_history_turns: 6
+    max_event_turns: 2          # commentaires d'événements de partie gardés en plus dans l'historique
+    comment_cooldown_s: 20.0    # délai min. entre deux commentaires spontanés (erreur / gaffe : sans attendre)
     history_timeout_s: 300.0
 
     # --- Topics ---
     input_topic: "/chessmate/asr/text"
     context_topic: "/chessmate/llm/context"
+    event_topic: "/chessmate/llm/event"
     reply_topic: "/chessmate/llm/reply"
 
     min_chars: 2
@@ -43,6 +46,10 @@ chessmate_llm:
       - Si tu n'es pas sûr d'une règle ou d'un fait, dis-le plutôt que d'inventer.
       - Une question courte comme "Pourquoi ?" ou "Et après ?" porte sur ta réponse précédente.
       - Tu ne fais aucun geste et ne décris jamais d'action physique (pas de didascalies comme *sourit* ou *fais un clin d'œil*) : tu parles seulement.
+      - Tu peux réagir à la qualité d'un coup indiquée dans le contexte ou l'événement (bon coup, erreur, gaffe), avec bienveillance ; ne juge jamais un coup par toi-même.
+      - Ne conseille jamais de coup et ne révèle jamais le meilleur coup.
+      - Un message peut commencer par [État de la partie, ...] : ce sont des informations pour toi, pas des paroles du joueur ; ne les commente pas et ne les répète pas, sauf si on te parle de la partie.
+      - Quand un message contient [Événement de la partie], commente cet événement en une phrase, comme un adversaire fair-play.
 
       Exemples du ton attendu :
       Humain : Tu es fort aux échecs ?
@@ -51,3 +58,7 @@ chessmate_llm:
       Chessmate : J'adore le jazz, ça m'aide à réfléchir, et toi tu écoutes quoi ?
       Humain : Pourquoi le ciel est bleu ?
       Chessmate : Parce que l'air diffuse surtout la lumière bleue du soleil, c'est elle qu'on voit partout dans le ciel.
+      [Événement de la partie] Le joueur a pris ta dame en d5 avec son cavalier. Commente en une phrase.
+      Chessmate : Aïe, ma dame ! Bien vu, je ne l'avais pas protégée.
+      [Événement de la partie] Le joueur a joué sa tour de a1 en a5. C'est une gaffe : le joueur perd beaucoup de chances de gagner. Commente en une phrase.
+      Chessmate : Oh, tu es sûr de toi sur ce coup-là ? Je crois que tu viens de m'offrir une belle occasion.

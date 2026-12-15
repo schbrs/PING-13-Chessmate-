@@ -107,7 +107,7 @@ ros2 topic pub --once /chessmate/asr/text std_msgs/msg/String "{data: 'Bonjour C
 # ou au format JSON de chessmate_voice :
 ros2 topic pub --once /chessmate/asr/text std_msgs/msg/String '{data: "{\"text\": \"On joue ?\", \"confidence\": 0.9}"}'
 ```
-Donner du contexte de partie (optionnel, sera ajouté au prompt système) :
+Donner du contexte de partie (optionnel, sera ajouté au début du dernier message envoyé au LLM) :
 ```bash
 ros2 topic pub --once /chessmate/llm/context std_msgs/msg/String "{data: 'Tu joues les blancs. Le joueur vient de jouer e5.'}"
 ```
