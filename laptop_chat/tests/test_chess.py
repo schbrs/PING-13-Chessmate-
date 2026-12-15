@@ -47,6 +47,27 @@ def test_pieces_moves_and_material():
     assert french.moves_text(b) == "1... Kd7"
     assert french.material_words(board_after("e4", "d5", "exd5")) == "les Blancs ont un pion de plus"
     assert french.material_words(chess.Board()) == "matériel égal"
+    assert french.material_words(board_after("e4", "d5", "exd5"), chess.BLACK) == "le joueur (Blancs) a un pion de plus"
+    assert french.material_words(board_after("e4", "d5", "exd5"), chess.WHITE) == "tu (Blancs) as un pion de plus"
+
+
+def test_every_move_says_who_played_it():
+    # Chessmate plays Black: White's moves are the player's, Black's are "toi" (chosen by Stockfish for Chessmate)
+    b = board_after("e4", "e5", "Nf3")
+    assert french.owned_moves_text(b, chess.BLACK).splitlines() == [
+        "1. le joueur (Blancs) : pion de e2 en e4",
+        "1... toi (Noirs) : pion de e7 en e5",
+        "2. le joueur (Blancs) : cavalier de g1 en f3"]
+    assert french.last_moves_text(b, chess.BLACK) == ("Ton dernier coup : pion de e7 en e5.\n"
+                                                     "Dernier coup du joueur : cavalier de g1 en f3.")
+    assert french.last_moves_text(board_after("e4"), chess.BLACK) == (
+        "Ton dernier coup : tu n'as pas encore joué.\nDernier coup du joueur : pion de e2 en e4.")
+    pieces = french.owned_pieces_text(b, chess.BLACK).splitlines()
+    assert pieces[0].startswith("Tes pièces (Noirs) : roi e8") and pieces[1].startswith("Pièces du joueur (Blancs) : roi e1")
+    long_game = board_after(*["Nf3", "Nf6", "Ng1", "Ng8"] * 6)
+    lines = french.owned_moves_text(long_game, chess.WHITE, last=4).splitlines()
+    assert lines[0] == "(les 20 premiers coups ne sont pas détaillés)" and len(lines) == 5
+    assert lines[-1] == "12... le joueur (Noirs) : cavalier de f6 en g8"
 
 
 # ---------- Stockfish review helpers ----------
@@ -129,8 +150,10 @@ def cfg_for(ollama):
 def test_position_context_gives_moves_fen_and_words():
     b, move = truth.build({"moves": ["e4", "e5", "Nf3"]})
     text = position_context(b, move, chess.WHITE)
-    assert "Tu joues les Blancs, le joueur joue les Noirs." in text
-    assert "1. e4 e5" in text and b.fen() in text and "Nf3 (cavalier de g1 en f3)" in text
+    assert "Tu es Chessmate et tu joues les Blancs ; le joueur joue les Noirs." in text
+    assert "1. toi (Blancs) : pion de e2 en e4\n1... le joueur (Noirs) : pion de e7 en e5" in text
+    assert "Tes pièces (Blancs)" in text and "Qui est qui" in text
+    assert b.fen() in text and "Nf3 (cavalier de g1 en f3)" in text
 
 
 def test_commentator_comment_and_quiz(ollama):
@@ -162,7 +185,11 @@ def test_game_chat_knows_the_game(ollama):
     b = board_after("e4", "e5")
     assert "".join(chat.ask("Qui gagne ?", b, chess.BLACK, "Joli !")) == "Tu mènes."
     system = ollama.requests[-1]["messages"][0]["content"]
-    assert system.startswith("PERSONA") and "1. e4 e5" in system and "Ton dernier commentaire : Joli !" in system
+    assert system.startswith("PERSONA") and "Ton dernier commentaire : Joli !" in system
+    # Chessmate plays Black: e5 is its own move, e4 the player's
+    assert "1. le joueur (Blancs) : pion de e2 en e4\n1... toi (Noirs) : pion de e7 en e5" in system
+    assert "Ton dernier coup : pion de e7 en e5." in system and "Dernier coup du joueur : pion de e2 en e4." in system
+    assert "C'est au joueur de jouer." in system and "« mon coup »" in system
     assert chat.conversation.history[-1]["content"] == "Tu mènes."
 
 

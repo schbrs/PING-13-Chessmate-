@@ -246,7 +246,7 @@ Finds the Stockfish executable. It looks, in this order:
 | `MODES` | `tuple[str, ...]` | `("alone",)` on branch 1, `("alone", "stockfish")` on branch 2 |
 | `DEFAULTS` | `dict[str, dict]` | default settings, overwritten by the TOML: `ollama`, `conversation`, `commentator`, `game`, **[stockfish]** `analysis` (`depth = 14`) |
 | `QUIZ_SYSTEM`, `QUIZ_QUESTION` | `str` | system prompt and question of the quiz (JSON with `avantage`, `qualite`, `meilleur_coup`) |
-| `STOCKFISH_INTRO` **[stockfish]** | `str` | sentence placed before the facts: "Analyse du moteur Stockfish (fiable : appuie-toi dessus, ne la contredis pas…)" |
+| `STOCKFISH_INTRO` **[stockfish]** | `str` | sentence placed before the facts: "Ton analyse de ce coup (calculs fiables : appuie-toi dessus, ne les contredis pas…)". It never says "Stockfish": the analysis is presented as Chessmate's own |
 
 ### `load_config(path=DEFAULT_CONFIG, overrides=None) -> dict`
 | Parameter | Type | Meaning |
@@ -272,10 +272,11 @@ Finds the Stockfish executable. It looks, in this order:
 | `chessmate_color` | `chess.Color` | the side Chessmate plays (the player is the other one) |
 
 **Returns:** the French text that describes the game to the LLM:
-- who plays which side;
-- the moves played so far (`french.moves_text`);
+- who plays which side ("Tu es Chessmate et tu joues les Blancs ; le joueur joue les Noirs.");
+- `french.OWNERSHIP_RULE` (who "toi", "mon coup", "ton coup"… refer to);
+- the moves played so far, one per line, each with its owner (`french.owned_moves_text`);
 - the FEN;
-- the pieces (`french.pieces_text`);
+- the pieces: "Tes pièces" and "Pièces du joueur" (`french.owned_pieces_text`);
 - the move, in notation **and** in words (`french.move_words`).
 
 **Used by:** `Commentator.context()`. This is **all the LLM sees in mode `alone`**.
@@ -315,14 +316,14 @@ Finds the Stockfish executable. It looks, in this order:
 
 | Method | Parameters | Returns | Where the result goes |
 |---|---|---|---|
-| `game_context(board, chessmate_color, last_comment="")` (static) | `chess.Board` (current position), `chess.Color`, `str` | `str`: the moves, FEN, pieces, who is to move, and Chessmate's last comment | added to the end of the system prompt in `ask()` |
+| `game_context(board, chessmate_color, last_comment="")` (static) | `chess.Board` (current position), `chess.Color`, `str` | `str`: which side Chessmate plays, `OWNERSHIP_RULE`, every move with its owner (`owned_moves_text`), "Ton dernier coup" / "Dernier coup du joueur" (`last_moves_text`), "Tes pièces" / "Pièces du joueur", whose turn it is ("C'est à toi de jouer." / "C'est au joueur de jouer." / "La partie est terminée."), the FEN, and Chessmate's last comment | added to the end of the system prompt in `ask()` |
 | `ask(question, board, chessmate_color, last_comment="")` | `str`, `chess.Board`, `chess.Color`, `str` | `Iterator[str]`: the answer, piece by piece. Raises `LlmError`. When it is complete, the exchange is saved in `conversation` | `ChessApp.ask_job()` → panel |
 
 ---
 
 ## 6. `chess_game/french.py` — moves and positions in French words
 
-**Purpose:** turns positions and moves into French text, without an engine or an LLM. The LLM then reads "cavalier de g1 en f3" next to the notation and never has to decode it. Used by the prompts (`commentator.py`), **[stockfish]** by the facts (`facts.py`), and by the scoring.
+**Purpose:** turns positions and moves into French text, without an engine or an LLM. The LLM then reads "cavalier de g1 en f3" next to the notation and never has to decode it. It also says **who played each move**: the moves Stockfish chooses for Chessmate are written as **"toi"** (Chessmate's own moves), the human's as **"le joueur"**. Same convention as Sacha's `context_builder.py` (branch `feature/chessmate_game_alienware`). Used by the prompts (`commentator.py`), **[stockfish]** by the facts (`facts.py`), and by the scoring.
 
 **Constants:**
 
@@ -334,15 +335,21 @@ Finds the Stockfish executable. It looks, in this order:
 | `COLOR` | `dict[chess.Color, str]` | "Blancs", "Noirs" |
 | `VALUE` | `dict[chess.PieceType, int]` | pion 1, cavalier and fou 3, tour 5, dame 9, roi 0 |
 | `ORDER` | `tuple` | order of the piece list (roi → pion) |
+| `OWNERSHIP_RULE` | `str` | added to every game context: "toi" = Chessmate, its moves are its own (talk in the first person); the player's "mon coup" / "ma dame" = the player's, "ton coup" / "ta tour" = Chessmate's; never mention Stockfish or an engine |
 
 | Function | Parameters | Returns | Used by |
 |---|---|---|---|
 | `square(sq)` | `chess.Square` | `str`, e.g. `"f3"` | internal |
 | `move_words(board, move)` | `chess.Board` (**before** the move), `chess.Move` | `str`, e.g. `"cavalier de g1 en f3"`, `"pion de e4 prend le pion en d5"`, `"cavalier de c6 prend la dame en d4"`, `"petit roque"` / `"grand roque"`, `"pion de e5 prend le pion en passant, en d6"`, `"…, promu en dame"`. Ends with `", échec"`, `", échec et mat"` or `", pat"` when relevant. Raises `ValueError` if no piece is on the start square | `position_context()`, `facts_text()` |
-| `pieces_text(board)` | `chess.Board` | `str`, 2 lines: `"Blancs : roi e1, dame d1, tours a1 et h1, …"` and `"Noirs : …"` | `position_context()`, `GameChat.game_context()` |
-| `moves_text(board)` | `chess.Board` | `str`, numbered moves in standard (English) notation: `"1. e4 e5 2. Nf3"`. `"1... Kd7"` if the start position has Black to move; `""` if no moves | `position_context()`, `GameChat.game_context()` |
+| `pieces_of(board, color)` | `chess.Board`, `chess.Color` | `str`: one side's pieces, `"roi e1, dame d1, tours a1 et h1, …"` | `pieces_text()`, `owned_pieces_text()` |
+| `pieces_text(board)` | `chess.Board` | `str`, 2 lines: `"Blancs : roi e1, …"` and `"Noirs : …"` | tests |
+| `moves_text(board)` | `chess.Board` | `str`, numbered moves in standard (English) notation: `"1. e4 e5 2. Nf3"`. `"1... Kd7"` if the start position has Black to move; `""` if no moves | tests |
+| `owner(color, chessmate_color)` | `chess.Color`, `chess.Color` | `str`: `"toi (Noirs)"` if `color` is Chessmate's, else `"le joueur (Blancs)"` | `owned_moves_text()` |
+| `owned_pieces_text(board, chessmate_color)` | `chess.Board`, `chess.Color` | `str`, 2 lines: `"Tes pièces (Noirs) : …"` and `"Pièces du joueur (Blancs) : …"` | `position_context()`, `GameChat.game_context()` |
+| `owned_moves_text(board, chessmate_color, last=20)` | `chess.Board` (with its move stack), `chess.Color`, `int` | `str`, one line per move with its owner, in words: `"1. le joueur (Blancs) : pion de e2 en e4"`, `"1... toi (Noirs) : pion de e7 en e5"`. Only the last `last` moves are detailed (a first line says how many are left out); `""` if no moves | `position_context()`, `GameChat.game_context()` |
+| `last_moves_text(board, chessmate_color)` | `chess.Board`, `chess.Color` | `str`, 2 lines: `"Ton dernier coup : …."` and `"Dernier coup du joueur : …."` ("tu n'as pas encore joué" / "il n'a pas encore joué" if none) | `GameChat.game_context()` |
 | `material(board)` | `chess.Board` | `tuple[int, int]`: (White points, Black points) | `material_words()` |
-| `material_words(board)` | `chess.Board` | `str`: `"matériel égal"`, `"les Blancs ont un pion de plus"`, `"… l'équivalent d'une tour de plus"`, `"… 10 points de matériel de plus"` | **[stockfish]** `facts_text()` |
+| `material_words(board, chessmate_color=None)` | `chess.Board`, `chess.Color \| None` | `str`: `"matériel égal"`, `"les Blancs ont un pion de plus"`; with `chessmate_color`: `"tu (Blancs) as un pion de plus"` / `"le joueur (Blancs) a un pion de plus"`, `"… l'équivalent d'une tour de plus"`, `"… 10 points de matériel de plus"` | **[stockfish]** `facts_text()` |
 | `phase(board)` | `chess.Board` | `str`: `"finale"` if the pieces other than kings and pawns are worth ≤ 26 points in total (62 at the start), otherwise `"ouverture"` up to move 10, then `"milieu de partie"` | **[stockfish]** `facts_text()` |
 
 ---
@@ -424,11 +431,15 @@ Finds the Stockfish executable. It looks, in this order:
 
 **Constant:** `QUALITY_WORDS: dict[str, str]`, the quality explained in words. For example: `"gaffe"` → "une gaffe (une grosse erreur qui change le cours de la partie)".
 
-### `eval_words(white_cp, white_mate=None) -> str`
+### `subject(color, me) -> tuple[str, str, str, str]`
+The subject and the verbs "être", "pouvoir", "avoir" for a side: `("les Blancs", "sont", "peuvent", "ont")` when `me` is `None`; `("tu (Blancs)", "es", "peux", "as")` when `color` is Chessmate's (`me`); `("le joueur (Blancs)", "est", "peut", "a")` otherwise. **Used by:** `eval_words()`.
+
+### `eval_words(white_cp, white_mate=None, me=None) -> str`
 | Parameter | Type | Meaning |
 |---|---|---|
 | `white_cp` | `int` | evaluation, White's point of view (cp) |
 | `white_mate` | `int \| None` | mate distance, White's point of view |
+| `me` | `chess.Color \| None` | Chessmate's colour: the sides are then named "tu (…)" and "le joueur (…)" instead of "les Blancs" / "les Noirs" |
 
 **Returns**, for example:
 - `"la partie est équilibrée"` (under 0.5 pawn);
@@ -436,6 +447,7 @@ Finds the Stockfish executable. It looks, in this order:
 - `"… nettement mieux …"` (under 3);
 - `"… en train de gagner …"`;
 - `"les Noirs peuvent faire échec et mat en 2 coups"`;
+- with `me`: `"tu (Noirs) peux faire échec et mat en 1 coup"`, `"le joueur (Blancs) est légèrement mieux (…)"`;
 - `"la partie est finie par échec et mat"` (`white_mate == 0`).
 
 **Used by:** `facts_text()`.
@@ -447,13 +459,13 @@ Finds the Stockfish executable. It looks, in this order:
 | `board_before` | `chess.Board` | position before the move |
 | `move` | `chess.Move` | the move |
 
-**Returns:** 5 to 7 lines:
-- `Qualité du coup joué : …`
-- `Avant le coup : …`
-- `Après le coup : …`: "la partie est nulle par pat…" if the move stalemates;
-- `Le meilleur coup était : …`: only when the move was not `meilleur`/`bon`;
-- `Meilleure réponse de l'adversaire maintenant : …`: if the game goes on;
-- `Matériel après le coup : …`
+**Returns:** 5 to 7 lines. The move reviewed is always **the player's**, so Chessmate is the other colour (`me = not board_before.turn`) and the sides are named "tu (…)" / "le joueur (…)":
+- `Qualité du coup du joueur : …`
+- `Avant son coup : …`
+- `Après son coup : …`: "la partie est nulle par pat (tu ne peux plus bouger…)" if the move stalemates;
+- `Le meilleur coup du joueur aurait été : …`: only when the move was not `meilleur`/`bon`;
+- `Ta meilleure réponse possible maintenant (ne promets pas de la jouer) : …`: if the game goes on. Chessmate's own best answer; at a low level the game may play another move, hence "ne promets pas";
+- `Matériel après son coup : …`
 - `Phase de jeu : …`
 
 **Goes to:** `Commentator.facts()`, which adds it to the LLM's prompt under `STOCKFISH_INTRO`.

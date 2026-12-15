@@ -50,19 +50,63 @@ def move_words(board: chess.Board, move: chess.Move) -> str:
     return text
 
 
+def pieces_of(board: chess.Board, color: chess.Color) -> str:
+    parts = []
+    for ptype in ORDER:
+        squares = sorted(board.pieces(ptype, color), key=lambda s: (chess.square_file(s), chess.square_rank(s)))
+        if not squares:
+            continue
+        names = [square(s) for s in squares]
+        listed = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " et " + names[-1]
+        parts.append(f"{PIECE[ptype] if len(names) == 1 else PIECE_PLURAL[ptype]} {listed}")
+    return ", ".join(parts)
+
+
 def pieces_text(board: chess.Board) -> str:
+    return "\n".join(f"{COLOR[color]} : {pieces_of(board, color)}" for color in (chess.WHITE, chess.BLACK))
+
+
+# ---------- who played what: "toi" = Chessmate (the moves Stockfish chose for it), "le joueur" = the human ----------
+def owner(color: chess.Color, chessmate_color: chess.Color) -> str:
+    return f"toi ({COLOR[color]})" if color == chessmate_color else f"le joueur ({COLOR[color]})"
+
+
+def owned_pieces_text(board: chess.Board, chessmate_color: chess.Color) -> str:
+    return (f"Tes pièces ({COLOR[chessmate_color]}) : {pieces_of(board, chessmate_color)}\n"
+            f"Pièces du joueur ({COLOR[not chessmate_color]}) : {pieces_of(board, not chessmate_color)}")
+
+
+def owned_moves_text(board: chess.Board, chessmate_color: chess.Color, last: int = 20) -> str:
+    replay = board.root()
     lines = []
-    for color in (chess.WHITE, chess.BLACK):
-        parts = []
-        for ptype in ORDER:
-            squares = sorted(board.pieces(ptype, color), key=lambda s: (chess.square_file(s), chess.square_rank(s)))
-            if not squares:
-                continue
-            names = [square(s) for s in squares]
-            listed = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " et " + names[-1]
-            parts.append(f"{PIECE[ptype] if len(names) == 1 else PIECE_PLURAL[ptype]} {listed}")
-        lines.append(f"{COLOR[color]} : " + ", ".join(parts))
+    for move in board.move_stack:
+        number = f"{replay.fullmove_number}." if replay.turn == chess.WHITE else f"{replay.fullmove_number}..."
+        lines.append(f"{number} {owner(replay.turn, chessmate_color)} : {move_words(replay, move)}")
+        replay.push(move)
+    if len(lines) > last:
+        lines = [f"(les {len(lines) - last} premiers coups ne sont pas détaillés)"] + lines[-last:]
     return "\n".join(lines)
+
+
+def last_moves_text(board: chess.Board, chessmate_color: chess.Color) -> str:
+    found: dict[bool, str] = {}
+    replay = board.copy(stack=True)
+    while replay.move_stack and len(found) < 2:
+        move = replay.pop()
+        found.setdefault(replay.turn == chessmate_color, move_words(replay, move))
+    mine = found.get(True, "tu n'as pas encore joué")
+    theirs = found.get(False, "il n'a pas encore joué")
+    return f"Ton dernier coup : {mine}.\nDernier coup du joueur : {theirs}."
+
+
+# Added to every game context: who "toi", "je", "mon coup"... refer to. Same convention as Sacha's
+# context_builder.py (branch feature/chessmate_game_alienware).
+OWNERSHIP_RULE = (
+    "Qui est qui : tu es Chessmate. Les coups marqués « toi » sont les tiens : c'est toi qui les as choisis "
+    "et joués, parle-en à la première personne (« j'ai joué mon fou »). Quand le joueur dit « mon coup », "
+    "« ma dame » ou « j'ai joué », il parle de SES coups et de SES pièces ; quand il dit « ton coup », "
+    "« ta tour » ou « tu as joué », il parle des tiens. Ne parle jamais de Stockfish ni d'un moteur d'échecs : "
+    "c'est toi qui joues.")
 
 
 def moves_text(board: chess.Board) -> str:
@@ -83,16 +127,20 @@ def material(board: chess.Board) -> tuple[int, int]:
     return white, black
 
 
-def material_words(board: chess.Board) -> str:
+def material_words(board: chess.Board, chessmate_color: chess.Color | None = None) -> str:
     white, black = material(board)
     diff = white - black
     if diff == 0:
         return "matériel égal"
-    leader = COLOR[chess.WHITE if diff > 0 else chess.BLACK]
+    ahead = chess.WHITE if diff > 0 else chess.BLACK
     n = abs(diff)
     what = {1: "un pion", 2: "deux pions", 3: "l'équivalent d'une pièce mineure",
             5: "l'équivalent d'une tour", 9: "l'équivalent d'une dame"}.get(n, f"{n} points de matériel")
-    return f"les {leader} ont {what} de plus"
+    if chessmate_color is None:
+        return f"les {COLOR[ahead]} ont {what} de plus"
+    if ahead == chessmate_color:
+        return f"tu ({COLOR[ahead]}) as {what} de plus"
+    return f"le joueur ({COLOR[ahead]}) a {what} de plus"
 
 
 def phase(board: chess.Board) -> str:

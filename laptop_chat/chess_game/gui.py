@@ -59,7 +59,7 @@ class ChessApp:
         self.play_level = self.level.get()
         self.square_size = 60
         self.margin = 24
-        self.root.title("CHESSMATE | Jouer contre Stockfish avec les commentaires de Chessmate")
+        self.root.title("CHESSMATE | Jouer contre Chessmate")
         self.root.configure(bg=BG)
         self.root.minsize(770, 760)
         self.root.geometry("960x860")
@@ -81,7 +81,7 @@ class ChessApp:
         header = tk.Frame(frame, bg=BG)
         header.pack(fill="x", pady=(0, 12))
         tk.Label(header, text="CHESSMATE", font=(UI_FONT, 23, "bold"), fg=TEXT, bg=BG).pack(anchor="w")
-        tk.Label(header, text="Jouer contre Stockfish, commenté par Chessmate", font=(UI_FONT, 11),
+        tk.Label(header, text="Jouer contre Chessmate, qui commente la partie", font=(UI_FONT, 11),
                  fg=MUTED, bg=BG).pack(anchor="w")
         main = tk.Frame(frame, bg=BG)
         main.pack(fill="both", expand=True)
@@ -100,7 +100,7 @@ class ChessApp:
         self.status_label = tk.Label(self.sidebar, textvariable=self.status, fg=TEXT, bg=PANEL,
                                      font=(UI_FONT, 15, "bold"), wraplength=225, justify="left", anchor="w")
         self.status_label.grid(row=0, column=0, sticky="ew", pady=(0, 14))
-        tk.Label(self.sidebar, text=self.engine.name, fg=MUTED, bg=PANEL, font=(UI_FONT, 10), wraplength=220,
+        tk.Label(self.sidebar, text=f"Moteur de jeu : {self.engine.name}", fg=MUTED, bg=PANEL, font=(UI_FONT, 10), wraplength=220,
                  justify="left").grid(row=1, column=0, sticky="w", pady=(0, 14))
         tk.Label(self.sidebar, text="Votre couleur", fg=TEXT, bg=PANEL, font=(UI_FONT, 10, "bold")).grid(row=2, column=0, sticky="w")
         self.color_box = ttk.Combobox(self.sidebar, state="readonly", textvariable=self.color, values=("Blancs", "Noirs"))
@@ -211,15 +211,15 @@ class ChessApp:
             if outcome.winner is None:
                 self.status.set("Partie nulle.")
             else:
-                self.status.set("Vous avez gagné !" if outcome.winner == self.game.human_color else "Stockfish a gagné.")
+                self.status.set("Vous avez gagné !" if outcome.winner == self.game.human_color else "Chessmate a gagné.")
         elif self.engine_error:
             self.status.set("Erreur du moteur. Réessayez ou relancez le jeu.")
         elif self.future is not None:
-            self.status.set("Stockfish réfléchit…")
+            self.status.set("Chessmate réfléchit…")
         elif self.game.human_turn:
             self.status.set("À vous de jouer !" if not self.game.board.is_check() else "À vous de jouer — échec !")
         else:
-            self.status.set("Tour de Stockfish.")
+            self.status.set("Tour de Chessmate.")
 
     # ---------- moves ----------
     def click_board(self, event: tk.Event) -> None:

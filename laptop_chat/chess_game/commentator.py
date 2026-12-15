@@ -65,17 +65,20 @@ def make_llm(cfg: dict, role: str) -> OllamaChat:
 
 def position_context(board_before: chess.Board, move: chess.Move, chessmate_color: chess.Color) -> str:
     player = not chessmate_color
-    history = french.moves_text(board_before) or "aucun (la position ci-dessous est le point de départ)"
-    return (f"Tu joues les {french.COLOR[chessmate_color]}, le joueur joue les {french.COLOR[player]}.\n"
-            f"Coups joués avant ce coup : {history}\n"
+    history = (french.owned_moves_text(board_before, chessmate_color)
+               or "aucun (la position ci-dessous est le point de départ)")
+    return (f"Tu es Chessmate et tu joues les {french.COLOR[chessmate_color]} ; "
+            f"le joueur joue les {french.COLOR[player]}.\n"
+            f"{french.OWNERSHIP_RULE}\n"
+            f"Coups joués avant ce coup :\n{history}\n"
             f"Position avant le coup (FEN) : {board_before.fen()}\n"
-            f"Pièces avant le coup :\n{french.pieces_text(board_before)}\n"
+            f"Pièces avant le coup :\n{french.owned_pieces_text(board_before, chessmate_color)}\n"
             f"Le joueur ({french.COLOR[board_before.turn]}) vient de jouer : "
             f"{board_before.san(move)} ({french.move_words(board_before, move)}).")
 
 
-STOCKFISH_INTRO = ("\n\nAnalyse du moteur Stockfish (fiable : appuie-toi dessus, ne la contredis pas, "
-                   "et ne cite pas de chiffres inutiles) :\n")
+STOCKFISH_INTRO = ("\n\nTon analyse de ce coup (calculs fiables : appuie-toi dessus, ne les contredis pas, "
+                   "ne cite pas de chiffres inutiles) :\n")
 
 
 class Commentator:
@@ -153,12 +156,19 @@ class GameChat:
 
     @staticmethod
     def game_context(board: chess.Board, chessmate_color: chess.Color, last_comment: str = "") -> str:
-        moves = french.moves_text(board) or "aucun"
-        text = (f"\n\nÉtat de la partie en cours (tu joues les {french.COLOR[chessmate_color]}) :\n"
-                f"Coups joués : {moves}\n"
-                f"Position actuelle (FEN) : {board.fen()}\n"
-                f"Pièces :\n{french.pieces_text(board)}\n"
-                f"Trait aux {french.COLOR[board.turn]}.")
+        moves = french.owned_moves_text(board, chessmate_color) or "aucun"
+        if board.is_game_over():
+            turn = "La partie est terminée."
+        else:
+            turn = "C'est à toi de jouer." if board.turn == chessmate_color else "C'est au joueur de jouer."
+        text = (f"\n\nÉtat de la partie en cours : tu joues les {french.COLOR[chessmate_color]}, "
+                f"le joueur (ton interlocuteur) joue les {french.COLOR[not chessmate_color]}.\n"
+                f"{french.OWNERSHIP_RULE}\n"
+                f"Coups de la partie, du premier au dernier :\n{moves}\n"
+                f"{french.last_moves_text(board, chessmate_color)}\n"
+                f"{french.owned_pieces_text(board, chessmate_color)}\n"
+                f"{turn}\n"
+                f"Position actuelle (FEN) : {board.fen()}")
         if last_comment:
             text += f"\nTon dernier commentaire : {last_comment}"
         return text

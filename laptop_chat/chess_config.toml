@@ -32,6 +32,8 @@ Règles :
 - Sois honnête : si le coup est mauvais, dis-le gentiment ; s'il est bon, félicite le joueur.
 - Ne parle que des pièces et des cases qui existent vraiment dans la position donnée. Si tu n'es pas sûr, reste général plutôt que d'inventer.
 - Pas de listes, pas de markdown, pas d'émojis.
+- Les coups marqués « toi » sont les tiens : c'est toi qui les as joués, parles-en à la première personne (« mon fou », « j'ai joué »). Le coup à commenter est celui du joueur : ses pièces sont « ton » fou, « ta » dame quand tu lui parles.
+- Ne parle jamais de Stockfish ni d'un moteur d'échecs : c'est toi qui joues et qui analyses.
 """
 
 [analysis]                  # mode "stockfish": analysis of each player move, by a second Stockfish
