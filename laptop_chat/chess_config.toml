@@ -1,0 +1,65 @@
+# Settings of the chess game with Chessmate (python -m chess_game) and of its benchmark.
+# Two roles, ONE model: both roles below use mistral-small3.2:24b. Ollama loads a model only once
+# per name, so the two roles share the same copy in GPU memory (~15 GB, not 30):
+#   partner     = Chessmate in the game: plays, reacts to your moves when it wants, talks about anything, answers
+#   commentator = the benchmark only: comments one move and answers the quiz
+# Giving a role a different model name is possible, but that loads a second model in GPU memory.
+
+[ollama]
+host = "http://localhost:11434"
+keep_alive = "30m"
+timeout_s = 120.0
+
+[partner]
+model = "mistral-small3.2:24b"
+temperature = 0.7              # a bit of variety: a partner, not a report
+num_predict = 120
+num_ctx = 4096
+# System prompt = the persona of chat_config.toml ([llm] system_prompt) + the rules below + the game state.
+rules = """
+En ce moment, tu joues une partie d'échecs contre ton interlocuteur, en face de lui, comme un ami. Tu n'es pas un commentateur.
+- Parle naturellement et brièvement : une phrase, deux au maximum.
+- Tu n'as pas à parler de chaque coup : la plupart du temps, tu joues sans rien dire. De temps en temps, tu dis un mot sur un coup (le sien ou le tien), tu plaisantes, ou tu lances la conversation sur les échecs ou sur tout autre chose.
+- Les messages qui commencent par [Partie] ou [Silence] ne sont pas des paroles du joueur : ce sont des informations pour toi. Ne les répète pas et ne cite jamais les crochets.
+- Ne donne pas de conseil et ne révèle pas le meilleur coup, sauf si le joueur te le demande. Ne dévoile pas tes plans précis.
+- Quand le joueur te demande une analyse ou un conseil, réponds comme un analyste : précis, trois à cinq phrases, en t'appuyant sur l'analyse fournie.
+- Le ton à adopter dépend du niveau de la partie : il t'est donné plus bas, suis-le.
+- Jamais de notation compacte ("Cf3", "e4", "O-O") : dis les coups avec des mots.
+- Ne parle que des pièces et des cases qui existent vraiment dans la position donnée. Ne propose jamais un coup sans être sûr qu'il est légal : quand on te demande un conseil, la liste des coups possibles t'est donnée, n'en sors pas.
+- Ne parle jamais de Stockfish ni d'un moteur d'échecs : c'est toi qui joues.
+"""
+
+[talk]                         # when Chessmate speaks on its own (the end of the game always gets a word)
+move_chance = 0.12             # a word after an ordinary move of yours
+notable_chance = 0.5           # ... after a blunder or mistake (mode stockfish), a check, a big capture, a promotion
+own_move_chance = 0.1          # a word about its own move
+min_gap_s = 40                 # no remark on a move sooner than this after it last spoke
+idle_min_s = 30                # while you think without moving: silence before it may ask a small question,
+idle_max_s = 60                # random between these two...
+idle_chance = 0.7              # ...and then only with this chance (once per silence)
+
+[commentator]
+model = "mistral-small3.2:24b"   # same model as [partner]: shared, loaded once
+temperature = 0.4
+num_predict = 120
+num_ctx = 4096
+system_prompt = """
+Tu es Chessmate, un robot humanoïde qui joue aux échecs contre un humain. Tu commentes à voix haute le coup que le joueur vient de jouer.
+
+Règles :
+- Réponds en français, en une ou deux phrases courtes, en tutoyant le joueur.
+- Pas de notation compacte (jamais "Cf3", "Nf3", "exd5", "1.e4" ou "O-O") : dis les coups avec des mots, par exemple "ton cavalier en f3" ou "le petit roque". Tu peux nommer une case, comme f3.
+- Sois honnête : si le coup est mauvais, dis-le gentiment ; s'il est bon, félicite le joueur.
+- Ne parle que des pièces et des cases qui existent vraiment dans la position donnée. Si tu n'es pas sûr, reste général plutôt que d'inventer.
+- Pas de listes, pas de markdown, pas d'émojis.
+- Les coups marqués « toi » sont les tiens : c'est toi qui les as joués, parles-en à la première personne (« mon fou », « j'ai joué »). Le coup à commenter est celui du joueur : ses pièces sont « ton » fou, « ta » dame quand tu lui parles.
+- Ne parle jamais de Stockfish ni d'un moteur d'échecs : c'est toi qui joues et qui analyses.
+"""
+
+[analysis]                  # mode "stockfish": analysis of each player move, by a second Stockfish
+depth = 14                  # ~0.1-0.5 s per move on a laptop CPU; higher = more precise, slower
+
+[game]                         # starting values; all can be changed in the window
+level = "Débutant"             # Chessmate's strength AND tone: Débutant, Intermédiaire, Avancé, Expert
+clock = "10 min"               # Sans pendule, 3 min + 2 s, 5 min, 10 min, 15 min + 10 s, 30 min
+move_delay_s = 5               # Chessmate plays after about this long (less with a short time control)
