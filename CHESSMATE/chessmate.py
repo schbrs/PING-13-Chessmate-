@@ -454,7 +454,7 @@ class ChessApp:
         from chessmate_game.context_builder import SILENT, describe_move, player_move_event
         self.set_evaluation(after, self.game.board)
         self.player_quality = report.quality
-        self.last_sentences = [describe_move(board_before, move, "player")]
+        self.last_sentences = [describe_move(board_before, move, "human")]
         self.log(f"Coup du joueur : {report.san} · qualité : {report.quality} · "
                  f"chances {report.chances_after:.0f} % (baisse {report.drop:.0f})", "info")
         self.publish_context()
@@ -469,7 +469,7 @@ class ChessApp:
     def finish_robot_move(self, board_before, move, evaluation):
         from chessmate_game.context_builder import describe_move, robot_move_announcement
         self.set_evaluation(evaluation, self.game.board)
-        self.last_sentences = self.last_sentences[-1:] + [describe_move(board_before, move, "robot")]
+        self.last_sentences = self.last_sentences[-1:] + [describe_move(board_before, move, "chessmate")]
         self.publish_context()
         if self.game.outcome() is not None:
             self.announce_game_over()

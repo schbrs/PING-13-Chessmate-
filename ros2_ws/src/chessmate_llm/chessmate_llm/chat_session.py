@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from chessmate_llm.ollama_client import OllamaError
 
 EVENT_PREFIX = '[Événement de la partie]'
-CONTEXT_PREFIX = "[État de la partie, à utiliser seulement si on te parle de la partie ou d'un événement]"
+CONTEXT_PREFIX = "[Faits sur la partie, donnés par Stockfish. Chessmate = toi. L'humain = la personne qui te parle.]"
 EVENT_HISTORY_PREFIX = '[événement]'
 SKIP_COOLDOWN_PRIORITY = 2
 
@@ -139,7 +139,7 @@ class ChatSession:
         else:
             content = job.text
         if context:
-            content = f'{CONTEXT_PREFIX} {context}\n\n{content}'
+            content = f'{CONTEXT_PREFIX}\n{context}\n\n{content}'
         messages.append({'role': 'user', 'content': content})
         return messages
 

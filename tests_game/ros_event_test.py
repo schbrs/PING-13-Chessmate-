@@ -20,12 +20,21 @@ from rclpy.node import Node
 from std_msgs.msg import String
 from std_srvs.srv import Trigger
 
-CONTEXT = ("Tu joues les noirs. Le joueur, c'est la personne qui te parle : il joue les blancs. Coup 3. "
-           "Le joueur a pris ton pion en f7 avec sa dame. Tu as joué ton roi de e8 en f7 et tu as pris sa dame. "
-           "Matériel : tu as 8 points d'avance. Tu as une position gagnante (tes chances de gagner : 97 %). "
-           "Qualité du dernier coup du joueur : gaffe. C'est au joueur de jouer.")
-GAFFE = ("Le joueur a pris ton pion en f7 avec sa dame. C'est une gaffe : "
-         "le joueur perd beaucoup de chances de gagner.")
+# Même forme que chessmate_game/context_builder.py : faits à la 3e personne (Chessmate / l'humain).
+CONTEXT = "\n".join([
+    "- Couleurs : Chessmate a les noirs, l'humain a les blancs.",
+    "- Coup numéro 4.",
+    "- L'humain a pris le pion de Chessmate en f7 avec sa dame, et met Chessmate en échec.",
+    "- Chessmate a pris la dame de l'humain en f7 avec son roi.",
+    "- Qualité du dernier coup de l'humain selon Stockfish : gaffe.",
+    "- Matériel : Chessmate a 8 points de plus (pion 1, cavalier ou fou 3, tour 5, dame 9).",
+    "- Pièces perdues par Chessmate : un pion. Pièces perdues par l'humain : une dame.",
+    "- Qui gagne selon Stockfish : Chessmate, avec une position gagnante. "
+    "Chances de gagner : Chessmate 97 %, l'humain 3 %.",
+    "- C'est à l'humain de jouer.",
+])
+GAFFE = ("L'humain a pris le pion de Chessmate en f7 avec sa dame, et met Chessmate en échec. "
+         "Selon Stockfish, c'est une gaffe : l'humain perd beaucoup de chances de gagner.")
 FIXED = "Échec et mat ! J'ai gagné, merci pour cette belle partie."
 
 
@@ -100,7 +109,7 @@ def main():
     check('commentaire reçu', text is not None, f'{dt:.1f} s : {text}' if text else 'aucun commentaire en 60 s')
 
     print('\n3. Prise ordinaire (priorité 1) juste après : ignorée (délai de 20 s entre commentaires)', flush=True)
-    node.event("Le joueur a joué son cavalier de b1 en c3.", 1)
+    node.event("L'humain a joué son cavalier de b1 en c3.", 1)
     dt, text = node.wait_reply(8)
     check('pas de commentaire', text is None, f'reçu quand même : {text}' if text else '')
 

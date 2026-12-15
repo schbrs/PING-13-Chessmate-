@@ -4,7 +4,7 @@ Abonnements
   /chessmate/asr/text      std_msgs/String  JSON de chessmate_voice {"text", "confidence"}
                                             (du texte brut est aussi accepté)
   /chessmate/llm/context   std_msgs/String  (optionnel) contexte de partie,
-                                            ex. "Tu joues les noirs. Coup 3. Le joueur a joué..."
+                                            faits à la 3e personne, ex. "- Couleurs : Chessmate a les noirs..."
   /chessmate/llm/event     std_msgs/String  JSON {"text", "priority", "fixed"} : événement de partie
                                             à commenter sans qu'on parle au robot (voir chat_session.py)
 Publications

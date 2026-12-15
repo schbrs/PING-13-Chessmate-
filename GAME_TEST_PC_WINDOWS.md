@@ -84,12 +84,12 @@ python -B -m unittest discover -s ros2_ws\src\chessmate_game\test -v
 python -B -m unittest discover -s ros2_ws\src\chessmate_llm\test -v
 ```
 
-Expected: `Ran 24 tests ... OK` and `Ran 13 tests ... OK`. `-B` stops Python from creating `__pycache__` folders.
+Expected: `Ran 28 tests ... OK` and `Ran 13 tests ... OK`. `-B` stops Python from creating `__pycache__` folders.
 
 | Test file | Checks |
 |---|---|
 | `test_game_manager.py` | legal / illegal moves (CV04), castling, en passant, promotion (CV03), mate, stalemate |
-| `test_context_builder.py` | French sentences say who played and use words ("Le joueur a pris ta dame en d5 avec son pion."), feminine pieces, castling, check, mate; the context never contains the FEN or the best move; event priorities; end-of-game sentences |
+| `test_context_builder.py` | French sentences say who played and use words ("L'humain a pris la dame de Chessmate en d5 avec son pion."), always in the 3rd person (Chessmate / l'humain), feminine pieces, castling, check, mate; the facts never contain the FEN or the best move; "who is winning" comes from Stockfish, not from the material; pieces lost by each side; event priorities; end-of-game sentences |
 | `test_analyzer.py` | quality thresholds (gaffe ≥ 30, erreur 20–30, imprécision 10–20, excellent ≤ 2); with the real Stockfish: a hanging queen and a missed mate are "gaffe", a mate is "excellent coup" |
 | `test_chat_session.py` | game context added to the last message only (system prompt and history stay identical between moves), 20 s cooldown, blunders skip it, player speech goes first, newest event wins, fixed sentences skip the LLM, at most 2 event comments in the history, history timeout, reset |
 
@@ -136,8 +136,8 @@ The PowerShell terminal shows the same lines plus the full context sent to the L
 | Line | Meaning |
 |---|---|
 | `Coup du joueur : Qh5 · qualité : imprécision · chances 46 % (baisse 11)` | Stockfish's analysis of your move (your chances after it, and how much they dropped) |
-| `Contexte : Tu joues les noirs. Coup 2. Le joueur a joué sa dame de d1 en h5. ...` | (terminal) the French summary added at the start of the last message sent to the LLM |
-| `Événement (priorité 2) : Le joueur a pris ton pion en f7 avec sa dame... C'est une gaffe...` | what is sent for a spontaneous comment |
+| `Contexte : - Couleurs : Chessmate a les noirs, l'humain a les blancs. - Coup numéro 2. ...` | (terminal) the French summary added at the start of the last message sent to the LLM |
+| `Événement (priorité 2) : L'humain a pris le pion de Chessmate en f7 avec sa dame... Selon Stockfish, c'est une gaffe...` | what is sent for a spontaneous comment |
 | `Événement (priorité 1, ignoré : délai) : ...` | not commented because of the 20 s cooldown |
 | `Chessmate (annonce) : Je joue mon cavalier de g8 en f6.` | fixed sentence for the robot's own move (no LLM, always exact) |
 | `Chessmate (7.4 s) : ...` | answer from the LLM, with its time |

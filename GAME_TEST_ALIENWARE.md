@@ -109,7 +109,7 @@ python3 -B -m unittest discover -s ros2_ws/src/chessmate_game/test -v
 python3 -B -m unittest discover -s ros2_ws/src/chessmate_llm/test -v
 ```
 
-Expected: `Ran 24 tests ... OK` and `Ran 13 tests ... OK`. The Stockfish tests are skipped (not failed) if Stockfish isn't found: then `export STOCKFISH_PATH=/usr/games/stockfish` and run again. Details of each test file: section 3 of [GAME_TEST_PC_WINDOWS.md](GAME_TEST_PC_WINDOWS.md).
+Expected: `Ran 28 tests ... OK` and `Ran 13 tests ... OK`. The Stockfish tests are skipped (not failed) if Stockfish isn't found: then `export STOCKFISH_PATH=/usr/games/stockfish` and run again. Details of each test file: section 3 of [GAME_TEST_PC_WINDOWS.md](GAME_TEST_PC_WINDOWS.md).
 
 ### 4.2 Level 3: a virtual game with ministral-3:8b
 
@@ -166,12 +166,12 @@ Check 3 assumes the comment of check 2 came back in less than 20 s. On the GPU i
 
 **By hand**, to send your own messages (terminal 2), and watch the replies (terminal 3, after the source lines: `ros2 topic echo /chessmate/llm/reply`):
 ```bash
-ros2 topic pub --once /chessmate/llm/context std_msgs/msg/String "{data: 'Tu joues les noirs. Le joueur joue les blancs. Coup 5. Matériel : égalité. La position est équilibrée.'}"
-ros2 topic pub --once /chessmate/llm/event std_msgs/msg/String "{data: '{\"text\": \"Le joueur a pris ta dame en d5 avec son cavalier.\", \"priority\": 2}'}"
+ros2 topic pub --once /chessmate/llm/context std_msgs/msg/String "{data: '- Couleurs : Chessmate a les noirs, humain a les blancs. - Coup numéro 5. - Matériel : égalité. - Qui gagne selon Stockfish : personne, la position est équilibrée.'}"
+ros2 topic pub --once /chessmate/llm/event std_msgs/msg/String "{data: '{\"text\": \"Humain a pris la dame de Chessmate en d5 avec son cavalier.\", \"priority\": 2}'}"
 ros2 topic pub --once /chessmate/asr/text std_msgs/msg/String "{data: '{\"text\": \"Qui gagne ?\", \"confidence\": 1.0}'}"
 ros2 service call /chessmate_llm/reset_history std_srvs/srv/Trigger
 ```
-Avoid apostrophes inside the texts (they end the `'…'` quoting). If a `pub --once` message seems lost, add `-w 1` (wait for one subscriber before publishing).
+Avoid apostrophes inside the texts (they end the `'…'` quoting): that's why these examples write "humain" instead of "l'humain". If a `pub --once` message seems lost, add `-w 1` (wait for one subscriber before publishing).
 
 ### 4.4 Optional: voice + llm_node
 
