@@ -5,7 +5,7 @@ Microphone → voice detection (webrtcvad) → faster-whisper (`language="fr"`) 
 There is no chess logic, no LLM and no speech output yet.
 
 The full plan, the code explanations and the test protocol are in
-[`BOOSTER_ANALYSIS.md` §10](../../../BOOSTER_ANALYSIS.md).
+[`BOOSTER_ANALYSIS.md` §10](../../../docs/robot/BOOSTER_ANALYSIS.md).
 
 ## Layout
 

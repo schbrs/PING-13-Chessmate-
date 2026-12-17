@@ -1,6 +1,6 @@
 # Testing the chess game + LLM on the personal PC (Windows, ministral-3:3b)
 
-This guide tests what [CHESSMATE_GAME_PC_WINDOWS.md](CHESSMATE_GAME_PC_WINDOWS.md) describes, on a Windows PC **without ROS 2**:
+This guide tests what [CHESSMATE_GAME.md](../design/CHESSMATE_GAME.md) describes, on a Windows PC **without ROS 2**:
 - **Level 1:** unit tests of the chess logic and of the conversation logic.
 - **Level 3:** a virtual game in the PING 13 board window, with `ministral-3:3b` commenting the game and answering what you type.
 
@@ -202,6 +202,6 @@ To see the times yourself: `ollama ps` (the `PROCESSOR` column shows `100% CPU`)
 
 ## 7. What this PC does not test
 
-- **ROS 2:** `llm_node.py` now runs on `ChatSession` and listens to `/chessmate/llm/event` (JSON `{"text", "priority", "fixed"}`). It compiles and was smoke-tested here with stubbed ROS modules, but it must be built and run on the Alienware: `colcon build --packages-select chessmate_llm chessmate_game`, then the steps in [CHESSMATE_GAME_ALIENWARE.md](CHESSMATE_GAME_ALIENWARE.md).
+- **ROS 2:** `llm_node.py` now runs on `ChatSession` and listens to `/chessmate/llm/event` (JSON `{"text", "priority", "fixed"}`). It compiles and was smoke-tested here with stubbed ROS modules, but it must be built and run on the Alienware: `colcon build --packages-select chessmate_llm chessmate_game`, then the steps in [GAME_TEST_ALIENWARE.md](GAME_TEST_ALIENWARE.md).
 - **The `chessmate_game` node** (phase B) and the `--ros` bridge: not written yet, Alienware only.
 - **Voice:** here you type instead of speaking. The text takes the same path in `ChatSession` as a Whisper transcription.

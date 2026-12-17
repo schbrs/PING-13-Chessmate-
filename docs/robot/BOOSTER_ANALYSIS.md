@@ -485,7 +485,7 @@ That is the first brick of CV06. The technical dossier showed that the built-in 
 **In scope:** microphone → voice detection → French speech recognition → text on a ROS 2 topic, plus a test protocol with numbers.
 **Not in scope yet:** chess move parsing, LLM, speech output (TTS), gestures. They come after this test (§10.9).
 
-The code is the package [`ros2_ws/src/chessmate_voice/`](ros2_ws/src/chessmate_voice/). Its README has the commands in short form.
+The code is the package [`ros2_ws/src/chessmate_voice/`](../../ros2_ws/src/chessmate_voice/). Its README has the commands in short form.
 
 ### 10.2 How it works
 
@@ -628,7 +628,7 @@ confidence = float(np.exp(np.mean([s.avg_logprob for s in segments])))
 
 ### 10.7 Steps 4 and 5: test protocol (CV06, French understanding)
 
-1. **Phrases:** [`tools/phrases_fr.csv`](ros2_ws/src/chessmate_voice/tools/phrases_fr.csv) has 28 everyday French phrases in 4 categories:
+1. **Phrases:** [`tools/phrases_fr.csv`](../../ros2_ws/src/chessmate_voice/tools/phrases_fr.csv) has 28 everyday French phrases in 4 categories:
 
    | Category | Examples | Why |
    |---|---|---|

@@ -6,7 +6,7 @@ Tkinter pour faciliter une future connexion avec la vision et ROS 2.
 Modes :
     python chessmate.py                          le prototype PING 13, comme avant
     python chessmate.py --llm [--model ...]      + analyse des coups et commentaires du LLM
-                                                 (Ollama, sans ROS ; voir GAME_TEST_PC_WINDOWS.md)
+                                                 (Ollama, sans ROS ; voir docs/tests/GAME_TEST_PC_WINDOWS.md)
 """
 
 from concurrent.futures import ThreadPoolExecutor

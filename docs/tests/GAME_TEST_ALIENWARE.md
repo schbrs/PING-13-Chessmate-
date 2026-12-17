@@ -1,6 +1,6 @@
 # Testing the chess game + LLM on the Alienware (Ubuntu, ministral-3:8b)
 
-This guide tests the branch `feature/chessmate_game_alienware` (made from `feature/chessmate_game_windows`, plus this guide and the Alienware test scripts) on the Alienware (Ubuntu 24.04, RTX 5090, Ollama as a service, ROS 2). It follows [CHESSMATE_GAME_ALIENWARE.md](CHESSMATE_GAME_ALIENWARE.md) and is the Alienware version of [GAME_TEST_PC_WINDOWS.md](GAME_TEST_PC_WINDOWS.md).
+This guide tests the branch `feature/chessmate_game_alienware` (made from `feature/chessmate_game_windows`, plus this guide and the Alienware test scripts) on the Alienware (Ubuntu 24.04, RTX 5090, Ollama as a service, ROS 2). It follows [CHESSMATE_GAME.md](../design/CHESSMATE_GAME.md) and is the Alienware version of [GAME_TEST_PC_WINDOWS.md](GAME_TEST_PC_WINDOWS.md).
 
 | Level | What | Needs ROS | Why on the Alienware |
 |---|---|---|---|
@@ -61,7 +61,7 @@ ls CHESSMATE tests_game   # chessmate.py vendor ...   test_game_alienware.sh ros
    grep -n "model:\|timeout_s:\|event_topic:\|comment_cooldown_s:" ~/llm_params_alienware.yaml
    ```
    Expected: `model: "ministral-3:8b"`, `timeout_s: 15.0`, `event_topic: "/chessmate/llm/event"`, `comment_cooldown_s: 20.0`.
-6. **Build** (venv first if you use the voice node, as in `test_reco_llm.md`):
+6. **Build** (venv first if you use the voice node, as in [test_reco_llm.md](test_reco_llm.md)):
    ```bash
    source ~/chessmate_venv/bin/activate              # skip if you don't have the venv
    source /opt/ros/jazzy/setup.bash
@@ -229,4 +229,4 @@ Fill in the right column during the test.
 
 - The board on ROS (`chessmate.py --ros` with `RosBridge`) and the `chessmate_game` node (phase B): to write, then test here.
 - The full chain voice → board → LLM in one game: needs `--ros`.
-- The robot: `llm_node` on the Jetson (ROS 2 Humble) calling this Alienware's Ollama over the network (`CHESSMATE_OLLAMA_HOST`). See "Per platform" in [CHESSMATE_GAME_ALIENWARE.md](CHESSMATE_GAME_ALIENWARE.md) for opening Ollama to the network.
+- The robot: `llm_node` on the Jetson (ROS 2 Humble) calling this Alienware's Ollama over the network (`CHESSMATE_OLLAMA_HOST`). See "Per platform" in [CHESSMATE_GAME.md](../design/CHESSMATE_GAME.md#per-platform) for opening Ollama to the network.

@@ -1,4 +1,4 @@
-﻿# CHESSMATE : test du jeu + LLM sur un PC Windows sans ROS (voir GAME_TEST_PC_WINDOWS.md).
+﻿# CHESSMATE : test du jeu + LLM sur un PC Windows sans ROS (voir docs/tests/GAME_TEST_PC_WINDOWS.md).
 #
 #   .\tests_game\test_game_windows.ps1                  vérifications + tests unitaires + partie (ministral-3:3b)
 #   .\tests_game\test_game_windows.ps1 -Step check      vérifications seulement

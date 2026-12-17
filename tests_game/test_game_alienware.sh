@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# CHESSMATE : test du jeu + LLM sur l'Alienware (Ubuntu, ministral-3:8b). Voir GAME_TEST_ALIENWARE.md.
+# CHESSMATE : test du jeu + LLM sur l'Alienware (Ubuntu, ministral-3:8b). Voir docs/tests/GAME_TEST_ALIENWARE.md.
 #
 #   bash tests_game/test_game_alienware.sh                vérifications + tests unitaires + partie (ministral-3:8b)
 #   bash tests_game/test_game_alienware.sh check          vérifications seulement
