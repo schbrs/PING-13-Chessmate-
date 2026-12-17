@@ -4,7 +4,7 @@ This guide tests what [CHESSMATE_GAME.md](../design/CHESSMATE_GAME.md) describes
 - **Level 1:** unit tests of the chess logic and of the conversation logic.
 - **Level 3:** a virtual game in the PING 13 board window, with `ministral-3:3b` commenting the game and answering what you type.
 
-Branch: `feature/chessmate_game_windows`. All commands are for **Windows PowerShell**, from the repository root:
+Branch: `main`. All commands are for **Windows PowerShell**, from the repository root:
 
 ```powershell
 cd "C:\Users\Sacha BARBOSA\CHESSMATE\PING-13-Chessmate-"
@@ -29,7 +29,8 @@ The Windows Stockfish `.exe` (103 MB) is **not** in the branch. It is extracted 
 1. **Get the branch** (on another PC; on this one you're already on it):
    ```powershell
    git fetch origin
-   git switch feature/chessmate_game_windows
+   git switch main
+   git pull
    ```
 2. **Stockfish for Windows**, taken out of the `motor` branch into `$HOME\stockfish` (outside the repo):
    ```powershell

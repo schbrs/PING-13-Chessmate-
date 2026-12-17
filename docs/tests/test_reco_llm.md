@@ -47,11 +47,11 @@ Smaller points:
    git status
    ```
    - An **untracked** file such as `tests_llm/voice_chat.py` is fine: the checkout keeps it.
-   - If there are **modified** files (`modified:`) and you're not on `feature/llm-chat-TESTS`: stop and ask whoever worked on the Alienware last, to avoid losing their work.
+   - If there are **modified** files (`modified:`) and you're not on `main`: stop and ask whoever worked on the Alienware last, to avoid losing their work.
 3. Switch to the branch:
    ```bash
    git fetch origin
-   git checkout feature/llm-chat-TESTS
+   git checkout main
    git pull
    ls ros2_ws/src
    ```
