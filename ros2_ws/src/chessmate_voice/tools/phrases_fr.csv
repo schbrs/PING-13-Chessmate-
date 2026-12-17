@@ -1,0 +1,29 @@
+id,category,text
+s01,short,oui
+s02,short,non
+s03,short,bonjour
+s04,short,arrête
+s05,short,merci beaucoup
+s06,short,au revoir
+s07,short,tu peux répéter
+s08,short,à toi de jouer
+q01,question,comment tu t'appelles
+q02,question,quel âge as-tu
+q03,question,qui t'a fabriqué
+q04,question,quelle heure est-il
+q05,question,qu'est-ce que tu sais faire
+q06,question,est-ce que tu sais jouer aux échecs
+q07,question,où sommes-nous en ce moment
+q08,question,tu peux m'expliquer ce que tu viens de faire
+p01,sentence,je m'appelle Thomas et je suis étudiant
+p02,sentence,il fait très beau aujourd'hui
+p03,sentence,le robot lève le bras droit puis le bras gauche
+p04,sentence,je voudrais faire une partie avec toi
+p05,sentence,la caméra du robot regarde la table
+p06,sentence,nous travaillons sur un projet de robotique à l'école
+p07,sentence,peux-tu tourner la tête vers la gauche
+p08,sentence,je pense que tu as fait une erreur
+n01,numbers,j'ai 22 ans
+n02,numbers,il y a 3 personnes dans la salle
+n03,numbers,la partie a duré 45 minutes
+n04,numbers,compte jusqu'à 10

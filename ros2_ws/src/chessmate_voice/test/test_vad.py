@@ -5,8 +5,8 @@ sys.modules.setdefault("webrtcvad", types.SimpleNamespace(Vad=lambda a: None))
 from chessmate_voice.vad import FRAME_BYTES, VadSegmenter  # noqa: E402
 
 
-def run(pattern):
-    seg = VadSegmenter()
+def run(pattern, seg=None):
+    seg = seg or VadSegmenter()
     it = iter(pattern)
     seg.vad = types.SimpleNamespace(is_speech=lambda f, sr: next(it))
     out = []
@@ -35,3 +35,15 @@ def test_short_click_ignored():
 def test_max_length_cut():
     frames = run([True] * 600)
     assert frames and frames[0] == int(8000 / 30)
+
+
+def test_forced_cut_is_flagged():
+    seg = VadSegmenter()
+    run([True] * 600, seg)
+    assert seg.last_cut_forced
+
+
+def test_silence_end_is_not_forced():
+    seg = VadSegmenter()
+    run([False] * 20 + [True] * 30 + [False] * 25, seg)
+    assert not seg.last_cut_forced

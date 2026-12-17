@@ -1,16 +1,15 @@
 chessmate_asr:
   ros__parameters:
-    model: small                 # result of step 2 (base | small | medium)
+    model: small                 # choose with tools/eval_asr.py (base | small | medium)
     device: cpu                  # CTranslate2 pip build on the Jetson (aarch64) is CPU-only
     compute_type: int8
     model_dir: /home/booster/chessmate/models
+    language: fr
+    initial_prompt: ""           # optional vocabulary hint for Whisper; empty = none
+    beam_size: 5
     input_device: ""             # "" = PulseAudio default source; "pulse" if sample-rate errors
     vad_aggressiveness: 2        # 3 in a noisy room
     end_silence_ms: 600          # raise to 800 if phrase ends are cut
     min_utterance_ms: 400
     max_no_speech_prob: 0.6
     post_tts_holdoff_s: 0.4
-
-chessmate_intent:
-  ros__parameters:
-    min_confidence: 0.45         # tune with tools/eval_asr.py results

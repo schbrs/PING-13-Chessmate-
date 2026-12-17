@@ -1,5 +1,6 @@
-"""Record the CV06 test set: python3 record_dataset.py phrases.csv dataset/ <speaker> [quiet|noisy]
-phrases.csv columns: id,fen,text,expected_type,expected_uci  (fen empty = start position)"""
+"""Record the French test set with the robot's microphone:
+    python3 record_dataset.py phrases_fr.csv dataset/ <speaker> [quiet|noisy]
+phrases_fr.csv columns: id,category,text. One wav per phrase in dataset/<speaker>_<condition>/."""
 import csv
 import os
 import sys
@@ -7,7 +8,7 @@ import wave
 
 import sounddevice as sd
 
-SR, SECONDS = 16000, 4.0
+SR, SECONDS = 16000, 5.0
 phrases_csv, out_root, speaker = sys.argv[1:4]
 condition = sys.argv[4] if len(sys.argv) > 4 else "quiet"
 out_dir = os.path.join(out_root, f"{speaker}_{condition}")

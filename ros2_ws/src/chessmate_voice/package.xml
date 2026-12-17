@@ -2,13 +2,13 @@
 <package format="3">
   <name>chessmate_voice</name>
   <version>0.1.0</version>
-  <description>French voice recognition for CHESSMATE (Booster T1): VAD + faster-whisper + French chess intent parser</description>
+  <description>French speech recognition for CHESSMATE (Booster T1): VAD + faster-whisper</description>
   <maintainer email="team@example.com">PING CHESSMATE</maintainer>
   <license>MIT</license>
 
   <exec_depend>rclpy</exec_depend>
   <exec_depend>std_msgs</exec_depend>
-  <!-- pip (in ~/chessmate_venv): faster-whisper sounddevice webrtcvad-wheels python-chess "numpy<2" -->
+  <!-- pip (in ~/chessmate_venv): faster-whisper sounddevice webrtcvad-wheels "numpy<2" -->
 
   <test_depend>python3-pytest</test_depend>
 

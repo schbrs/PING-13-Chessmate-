@@ -1,0 +1,18 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>chessmate_game</name>
+  <version>0.1.0</version>
+  <description>Partie d'échecs de Chessmate : python-chess + Stockfish, qualité des coups, contexte en français pour chessmate_llm.</description>
+  <maintainer email="ping13@chessmate.local">PING 13 Chessmate</maintainer>
+  <license>MIT</license>
+
+  <!-- Dépendances système, installées à la main (pas de clé rosdep vérifiée) :
+       sudo apt install python3-chess stockfish   (ou pip install chess) -->
+
+  <test_depend>python3-pytest</test_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>
