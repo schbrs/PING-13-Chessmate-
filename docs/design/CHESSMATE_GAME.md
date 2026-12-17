@@ -287,12 +287,11 @@ You can play a full game on this PC and watch the LLM react, with no camera, no 
 
 All commands are for **Windows PowerShell**, from the repository root.
 
-1. **Work branch.** Create it from the most recent LLM branch, then bring in only the code of the PING 13 prototype (not the 103 MB Windows `.exe`):
+1. **Branch.** The PING 13 prototype code (`CHESSMATE/chessmate.py`, `CHESSMATE/vendor`, without the 103 MB Windows `.exe`) is already on `main` (Dec 17, 2026):
    ```powershell
    cd "C:\Users\Sacha BARBOSA\CHESSMATE\PING-13-Chessmate-"
-   git switch feature/llm-chat-TESTS2
-   git switch -c feature/chessmate-game
-   git checkout motor -- CHESSMATE/chessmate.py CHESSMATE/vendor CHESSMATE/README.txt CHESSMATE/LICENSE-chessmate.txt CHESSMATE/LANCER_CHESSMATE.bat
+   git switch main
+   git pull
    ```
 2. **Stockfish for Windows**, taken out of the `motor` branch into a folder outside the repo:
    ```powershell
@@ -431,12 +430,12 @@ You can play a full game on the Alienware and watch the LLM react, with no camer
 
 #### Setup on the Alienware (once)
 
-1. **Branch.** The work branch `feature/chessmate-game` is created and pushed from the personal PC (see the Windows file). Then on the Alienware:
+1. **Branch.** Everything is on `main` (Dec 17, 2026). On the Alienware:
    ```bash
    cd ~/repo_chessmate/PING-13-Chessmate-
    git status                                  # no modified files, otherwise ask who worked here last
    git fetch origin
-   git checkout feature/chessmate-game
+   git checkout main
    git pull
    ls ros2_ws/src                              # chessmate_game  chessmate_llm  chessmate_voice
    ls CHESSMATE                                # chessmate.py  vendor  ...

@@ -2,7 +2,7 @@
 
 How to **play a game** in the `laptop_chat` game window: Stockfish chooses Chessmate's moves, the LLM gives it words, and you can talk to it in the text field. This guide is only about playing. What Chessmate does and why is in [CHESS.md](CHESS.md); the voice chat is in [README.md](README.md) and [TUTORIAL.md](TUTORIAL.md).
 
-Branch: `feature/chessmate_game_alienware2` (our work + ALemasson974's `feature/chess-llm-stockfish`).
+Branch: `main` (our work + ALemasson974's `feature/chess-llm-stockfish`, merged on Dec 17, 2026).
 
 | | Personal PC (Windows) | Alienware (Ubuntu 24.04) |
 |---|---|---|
@@ -20,7 +20,7 @@ All commands are for **PowerShell**.
 1. **The branch:**
    ```powershell
    cd "C:\Users\Sacha BARBOSA\CHESSMATE\PING-13-Chessmate-"
-   git switch feature/chessmate_game_alienware2
+   git switch main
    git pull
    ```
 2. **Python 3.11 or newer**, with tkinter and python-chess:
@@ -67,7 +67,7 @@ In a terminal opened **on the Alienware's screen** (`Ctrl+Alt+T`), not through S
 cd ~/repo_chessmate/PING-13-Chessmate-
 git status                                   # no modified files, otherwise ask who worked here last
 git fetch origin
-git checkout feature/chessmate_game_alienware2
+git checkout main
 git pull
 cd laptop_chat
 chmod +x setup_alienware.sh run_chess.sh

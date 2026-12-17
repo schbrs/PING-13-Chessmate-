@@ -32,7 +32,7 @@ check() {
     for f in CHESSMATE/chessmate.py CHESSMATE/vendor/chess/__init__.py \
              ros2_ws/src/chessmate_game/chessmate_game/analyzer.py \
              ros2_ws/src/chessmate_llm/chessmate_llm/chat_session.py; do
-        if [ -f "$f" ]; then ok "$f"; else bad "$f manquant (bonne branche ? git checkout feature/chessmate_game_alienware)"; good=1; fi
+        if [ -f "$f" ]; then ok "$f"; else bad "$f manquant (bonne branche ? git checkout main)"; good=1; fi
     done
     local sf="${STOCKFISH_PATH:-$(command -v stockfish)}"
     if [ -n "$sf" ] && [ -x "$sf" ]; then ok "Stockfish : $sf"

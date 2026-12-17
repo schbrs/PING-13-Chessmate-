@@ -1,6 +1,6 @@
 # Testing the chess game + LLM on the Alienware (Ubuntu, ministral-3:8b)
 
-This guide tests the branch `feature/chessmate_game_alienware` (made from `feature/chessmate_game_windows`, plus this guide and the Alienware test scripts) on the Alienware (Ubuntu 24.04, RTX 5090, Ollama as a service, ROS 2). It follows [CHESSMATE_GAME.md](../design/CHESSMATE_GAME.md) and is the Alienware version of [GAME_TEST_PC_WINDOWS.md](GAME_TEST_PC_WINDOWS.md).
+This guide tests the `main` branch (everything is merged there since Dec 17, 2026) on the Alienware (Ubuntu 24.04, RTX 5090, Ollama as a service, ROS 2). It follows [CHESSMATE_GAME.md](../design/CHESSMATE_GAME.md) and is the Alienware version of [GAME_TEST_PC_WINDOWS.md](GAME_TEST_PC_WINDOWS.md).
 
 | Level | What | Needs ROS | Why on the Alienware |
 |---|---|---|---|
@@ -24,7 +24,7 @@ If there are **modified** files (`modified:`), stop and ask whoever worked on th
 
 ```bash
 git fetch origin
-git checkout feature/chessmate_game_alienware
+git checkout main
 git pull
 ls ros2_ws/src            # chessmate_game  chessmate_llm  chessmate_voice
 ls CHESSMATE tests_game   # chessmate.py vendor ...   test_game_alienware.sh ros_event_test.py ...
