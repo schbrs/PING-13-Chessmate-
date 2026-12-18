@@ -73,7 +73,7 @@ powershell -ExecutionPolicy Bypass -File .\tests_game\test_game_windows.ps1
 | `.\tests_game\test_game_windows.ps1 -Step game` | level 3 only |
 | `.\tests_game\test_game_windows.ps1 -Step game -Model ministral-3:8b` | same game with the 8b (slower on this CPU, ~12–16 s per answer) |
 | `.\tests_game\test_game_windows.ps1 -Step game -Cooldown 0` | a comment after every notable move (no 20 s wait), handy to test the tone |
-| `.\tests_game\test_game_windows.ps1 -Step game -OllamaHost http://<Alienware IP>:11434 -Model ministral-3:8b` | uses the Alienware's GPU (Ollama must listen on the network there) |
+| `.\tests_game\test_game_windows.ps1 -Step game -OllamaHost http://<Alienware IP>:11434 -Model mistral-small3.2:24b` | uses the Alienware's GPU (Ollama must listen on the network there) |
 
 ## 3. Step by step, without the script
 
@@ -165,7 +165,7 @@ Play white at level "Débutant". A quick game that gives every case:
 | 8 | Non-chess question | during the game, type *Tu aimes la musique ?* | an answer about music, without talking about the game (the game state is in the message, the model must not comment on it) |
 | 9 | New game | click "Nouvelle partie" | the journal shows "— Nouvelle partie —", the history of the conversation is cleared |
 
-Write down the answer times and any wrong answer, for the 3b / 8b comparison on the Alienware.
+Write down the answer times and any wrong answer, for the comparison with the Alienware's `mistral-small3.2:24b`.
 
 ### First run (Dec 14, 2026, this PC, ministral-3:3b, cooldown 0)
 

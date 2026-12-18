@@ -1,4 +1,4 @@
-# Testing the chess game + LLM on the Alienware (Ubuntu, ministral-3:8b)
+# Testing the chess game + LLM on the Alienware (Ubuntu, mistral-small3.2:24b)
 
 This guide tests the `main` branch (everything is merged there since Dec 17, 2026) on the Alienware (Ubuntu 24.04, RTX 5090, Ollama as a service, ROS 2). It follows [CHESSMATE_GAME.md](../design/CHESSMATE_GAME.md) and is the Alienware version of [GAME_TEST_PC_WINDOWS.md](GAME_TEST_PC_WINDOWS.md).
 
@@ -6,7 +6,7 @@ This guide tests the `main` branch (everything is merged there since Dec 17, 202
 |---|---|---|---|
 | 1. Unit tests | chess logic + conversation logic | no | same tests as on the PC, to check the branch on Linux |
 | 2. `llm_node` through the topics | the robot's LLM node receives the game context and events on ROS topics | **yes** | **never run under real ROS yet**: the Windows PC has no ROS |
-| 3. Virtual game | board window + Stockfish + `ministral-3:8b` on the GPU | no | answer quality and speed of the 8b (the 3b on the PC invents things and takes 7–10 s) |
+| 3. Virtual game | board window + Stockfish + `mistral-small3.2:24b` on the GPU | no | answer quality and speed of the 24B (the 3b on the PC invents things and takes 7–10 s) |
 
 **Not possible yet:** the board publishing on ROS topics (`chessmate.py --ros`) and the `chessmate_game` ROS node (phase B) aren't written. So in level 3 the board talks to Ollama directly, and in level 2 the game is simulated by a test script.
 
@@ -42,8 +42,8 @@ ls CHESSMATE tests_game   # chessmate.py vendor ...   test_game_alienware.sh ros
 2. **Ollama and the model:**
    ```bash
    systemctl status ollama --no-pager | head -3     # active (running)
-   ollama list                                       # ministral-3:8b must be listed
-   ollama pull ministral-3:8b                        # only if it's missing
+   ollama list                                       # mistral-small3.2:24b must be listed
+   ollama pull mistral-small3.2:24b                  # only if it's missing (~15 GB)
    echo "$CHESSMATE_OLLAMA_HOST"                     # must be empty (or http://localhost:11434)
    ```
 3. **ROS version:**
@@ -55,12 +55,16 @@ ls CHESSMATE tests_game   # chessmate.py vendor ...   test_game_alienware.sh ros
 5. **Your LLM settings file, copied again.** This branch adds settings (`event_topic`, `comment_cooldown_s`, `max_event_turns`) and new prompt rules (events, game state, never advise a move). A copy made before this branch doesn't have them, so make it again:
    ```bash
    cd ~/repo_chessmate/PING-13-Chessmate-/ros2_ws
+   cp ~/llm_params_alienware.yaml ~/llm_params_alienware.yaml.bak 2>/dev/null   # keep your current copy, if any
    cp src/chessmate_llm/config/llm_params.yaml ~/llm_params_alienware.yaml
-   sed -i 's/^    model: .*/    model: "ministral-3:8b"/' ~/llm_params_alienware.yaml
-   sed -i 's/^    timeout_s: .*/    timeout_s: 15.0/' ~/llm_params_alienware.yaml
+   sed -i 's/^    model: .*/    model: "mistral-small3.2:24b"/' ~/llm_params_alienware.yaml
+   sed -i 's/^    timeout_s: .*/    timeout_s: 30.0/' ~/llm_params_alienware.yaml
    grep -n "model:\|timeout_s:\|event_topic:\|comment_cooldown_s:" ~/llm_params_alienware.yaml
    ```
-   Expected: `model: "ministral-3:8b"`, `timeout_s: 15.0`, `event_topic: "/chessmate/llm/event"`, `comment_cooldown_s: 20.0`.
+   Expected: `model: "mistral-small3.2:24b"`, `timeout_s: 30.0`, `event_topic: "/chessmate/llm/event"`, `comment_cooldown_s: 20.0`.
+   - Copying the repo file resets the model to the repo's `ministral-3:8b`, which is why the `sed` line sets `mistral-small3.2:24b` again. If you had changed other values in your copy, see them with `diff ~/llm_params_alienware.yaml.bak ~/llm_params_alienware.yaml`.
+   - The model name must match `ollama list` exactly.
+   - 30 s instead of 15 s: the 24B model is slower to load and to answer.
 6. **Build** (venv first if you use the voice node, as in [test_reco_llm.md](test_reco_llm.md)):
    ```bash
    source ~/chessmate_venv/bin/activate              # skip if you don't have the venv
@@ -88,7 +92,7 @@ cd ~/repo_chessmate/PING-13-Chessmate-
 bash tests_game/test_game_alienware.sh
 ```
 
-It runs the checks, the unit tests, then opens the game window with `ministral-3:8b`.
+It runs the checks, the unit tests, then opens the game window with `mistral-small3.2:24b`.
 
 | Command | Does |
 |---|---|
@@ -111,7 +115,7 @@ python3 -B -m unittest discover -s ros2_ws/src/chessmate_llm/test -v
 
 Expected: `Ran 28 tests ... OK` and `Ran 13 tests ... OK`. The Stockfish tests are skipped (not failed) if Stockfish isn't found: then `export STOCKFISH_PATH=/usr/games/stockfish` and run again. Details of each test file: section 3 of [GAME_TEST_PC_WINDOWS.md](GAME_TEST_PC_WINDOWS.md).
 
-### 4.2 Level 3: a virtual game with ministral-3:8b
+### 4.2 Level 3: a virtual game with mistral-small3.2:24b
 
 Check first that the board works as before:
 ```bash
@@ -121,7 +125,7 @@ python3 -B CHESSMATE/chessmate.py
 
 Then with the LLM:
 ```bash
-python3 -B CHESSMATE/chessmate.py --llm --model ministral-3:8b
+python3 -B CHESSMATE/chessmate.py --llm --model mistral-small3.2:24b
 ```
 
 The options are the same as on Windows (`--host`, `--params`, `--cooldown`, `--timeout`, `--analysis-time`): see the table in [GAME_TEST_PC_WINDOWS.md](GAME_TEST_PC_WINDOWS.md#level-3-a-virtual-game-with-ministral-33b). The window, the journal lines and their meaning are also the same (section 4 of that guide).
@@ -142,8 +146,8 @@ This tests the robot's node with the new event input, without the board: `tests_
 ros2 launch chessmate_llm llm.launch.py params_file:=$HOME/llm_params_alienware.yaml
 ```
 Wait for:
-- `Prêt : /chessmate/asr/text + /chessmate/llm/event -> ministral-3:8b@http://localhost:11434 -> /chessmate/llm/reply`. If the line has no `+ /chessmate/llm/event`, the old version is installed: build again (setup step 6).
-- `Modèle ministral-3:8b chargé (… s)`.
+- `Prêt : /chessmate/asr/text + /chessmate/llm/event -> mistral-small3.2:24b@http://localhost:11434 -> /chessmate/llm/reply`. If the line has no `+ /chessmate/llm/event`, the old version is installed: build again (setup step 6).
+- `Modèle mistral-small3.2:24b chargé (… s)` (10–30 s the first time: 15 GB to load).
 
 **Terminal 2**, after the source lines:
 ```bash
@@ -201,7 +205,7 @@ Play white at level "Débutant", as on the PC: `e2-e4`, `d1-h5`, then put the qu
 
 ### Compare with the PC
 
-| | PC Windows, `ministral-3:3b` on the CPU (Dec 14–15, 2026) | Alienware, `ministral-3:8b` on the GPU |
+| | PC Windows, `ministral-3:3b` on the CPU (Dec 14–15, 2026) | Alienware, `mistral-small3.2:24b` on the GPU |
 |---|---|---|
 | Time per answer | 7–10 s (first one 20–30 s) | … |
 | Colours right | yes in the test, mixed up during a real game | … |
@@ -219,7 +223,7 @@ Fill in the right column during the test.
 | `Exécutable Stockfish introuvable` | `sudo apt install stockfish`, then `export STOCKFISH_PATH=/usr/games/stockfish` |
 | `ollama ps` shows `CPU` instead of `GPU` | `nvidia-smi` must work; `sudo systemctl restart ollama`, then `journalctl -u ollama -n 50` to see if it found the GPU |
 | `Ollama injoignable` | `sudo systemctl start ollama`; `curl -s localhost:11434/api/tags` |
-| `HTTP 404 ... model not found` | `ollama pull ministral-3:8b`, or fix the name in `~/llm_params_alienware.yaml` |
+| `HTTP 404 ... model not found` | `ollama pull mistral-small3.2:24b`, or fix the name in `~/llm_params_alienware.yaml` |
 | `llm_node ne s'est pas abonné à /chessmate/llm/event` (test script) | `llm_node` not running, old build, or a different `ROS_DOMAIN_ID` (`echo $ROS_DOMAIN_ID` in both terminals) |
 | The `Prêt :` line has no `/chessmate/llm/event` | old build: setup step 6 again, then `source install/setup.bash` |
 | `ros2: command not found` | the source lines weren't run in this terminal |

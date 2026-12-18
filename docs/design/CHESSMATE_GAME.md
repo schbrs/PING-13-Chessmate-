@@ -2,7 +2,7 @@
 
 Adapted from *"CHESSMATE chess engine: architecture, integration and testing"* (Dec 11, 2026) to our repo and to our two test machines:
 - the **personal Windows PC**, without ROS 2, with **`ministral-3:3b`** in a local Ollama (CPU);
-- the **Alienware** (Ubuntu 24.04, RTX 5090 24 GB, Ollama as a service, ROS 2), with **`ministral-3:8b`** (GPU).
+- the **Alienware** (Ubuntu 24.04, RTX 5090 24 GB, Ollama as a service, ROS 2), with **`mistral-small3.2:24b`** (GPU; `ministral-3:8b` until Dec 17, 2026).
 
 This file merges the two earlier per-platform versions (`CHESSMATE_GAME_PC_WINDOWS.md` and `CHESSMATE_GAME_ALIENWARE.md`). The step-by-step test guides are [GAME_TEST_PC_WINDOWS.md](../tests/GAME_TEST_PC_WINDOWS.md) and [GAME_TEST_ALIENWARE.md](../tests/GAME_TEST_ALIENWARE.md).
 
@@ -22,7 +22,7 @@ The chess engine goes into one new ROS 2 package, **`chessmate_game`**, that wra
 
 What we know about the machines:
 - **Windows PC:** Windows 11, Python 3.13 with tkinter 8.6, `tar` available; Ollama with `ministral-3:3b`, `ministral-3:8b` and `mistral`; no ROS 2 and no NVIDIA GPU. `ministral-3:3b` takes about 6–10 s per answer on this CPU, and about 30 s for the very first one.
-- **Alienware** (from the `laptop_chat` notes and [test_reco_llm.md](../tests/test_reco_llm.md)): Ubuntu 24.04, RTX 5090 Laptop 24 GB; Ollama as a systemd service, with `ministral-3:8b` already used there; the voice node runs from `~/chessmate_venv` with `~/voice_alienware.yaml`.
+- **Alienware** (from the `laptop_chat` notes and [test_reco_llm.md](../tests/test_reco_llm.md)): Ubuntu 24.04, RTX 5090 Laptop 24 GB; Ollama as a systemd service, with `mistral-small3.2:24b` (Mistral Small 3.2, ~15 GB) since Dec 18, 2026, `ministral-3:8b` before; the voice node runs from `~/chessmate_venv` with `~/voice_alienware.yaml`.
 
 ## Architecture
 
@@ -39,7 +39,7 @@ What we know about the machines:
 │   for now)                                         │ llm/context + llm/event │   │                            │
 │                                                    ▼                         │   │                            │
 │  chessmate_voice ──── asr/text ─────────────> chessmate_llm ──────────────────HTTP──> Ollama (GPU)           │
-│  (asr_node, faster-whisper)                   llm_node + event input         │   │   ministral-3:8b         │
+│  (asr_node, faster-whisper)                   llm_node + event input         │   │   mistral-small3.2:24b   │
 │                                                    │                         │   │                            │
 │                                                    ▼ llm/reply               │   │                            │
 └──────────────────────────────────────────────────────────────────────────────┘   └────────────────────────────┘
@@ -280,7 +280,7 @@ You can play a full game on this PC and watch the LLM react, with no camera, no 
 |---|---|---|---|
 | 1. Unit tests | `pytest` on `game_manager`, `analyzer`, `context_builder`, `chat_session` | **this PC** | legality (CV04), special moves (CV03), blunder labels on known FENs, event priorities and cooldown |
 | 2. Node test | `chessmate_game` + `ros2 topic pub` / `echo` | Alienware (needs ROS 2) | topics, messages, state machine |
-| 3. Virtual game | board window + game logic + LLM | **this PC** (`--llm`, 3b) or Alienware (`--ros`, 8b) | the commentary: timing, tone, no best move leaked |
+| 3. Virtual game | board window + game logic + LLM | **this PC** (`--llm`, 3b) or Alienware (`--ros`, 24B) | the commentary: timing, tone, no best move leaked |
 | 4. Robot | game on the Jetson, Ollama on the Alienware, real vision and manipulation | robot network | latency, CPU load, full demo |
 
 #### Setup on this PC (once)
@@ -415,7 +415,7 @@ What to check during a game:
 5. Type *"Pourquoi ?"* after a comment: the answer refers to that comment (history).
 6. Answers are in French, 1–2 sentences, with **no emojis or `*…*`**. That's the weak point of `ministral-3:3b`.
 
-### On the Alienware (`ministral-3:8b`, ROS 2)
+### On the Alienware (`mistral-small3.2:24b`, ROS 2)
 
 You can play a full game on the Alienware and watch the LLM react, with no camera and no robot. The PING 13 board window `chessmate.py`, with a ROS 2 bridge added (`--ros`), gives a clickable chessboard that stands in for vision and manipulation. The other nodes can't tell the difference, because it publishes the same topics.
 
@@ -425,7 +425,7 @@ You can play a full game on the Alienware and watch the LLM react, with no camer
 |---|---|---|---|
 | 1. Unit tests | `pytest` on `game_manager`, `analyzer`, `context_builder`, `chat_session` | any PC (also done on the Windows PC) | legality (CV04), special moves (CV03), blunder labels on known FENs, event priorities and cooldown |
 | 2. Node test | `chessmate_game` + `ros2 topic pub` / `echo` | **Alienware** | topics, messages, state machine |
-| 3. Virtual game | board window + game + LLM + voice | **Alienware** (`--ros`, `ministral-3:8b`) | the commentary: timing, tone, no best move leaked |
+| 3. Virtual game | board window + game + LLM + voice | **Alienware** (`--ros`, `mistral-small3.2:24b`) | the commentary: timing, tone, no best move leaked |
 | 4. Robot | game on the Jetson, Ollama on the Alienware, real vision and manipulation | robot network | latency, CPU load, full demo |
 
 #### Setup on the Alienware (once)
@@ -451,19 +451,20 @@ You can play a full game on the Alienware and watch the LLM react, with no camer
    ```
    If `which stockfish` prints nothing, `find_stockfish()` won't find it, so set the path: `export STOCKFISH_PATH=/usr/games/stockfish`. The apt version is older than 19, which is fine for development. For the latest, download the official Linux x86-64 (avx2) binary and point `STOCKFISH_PATH` to it.
 4. **Voice environment and settings:** follow steps 2 and 3.4 of [test_reco_llm.md](../tests/test_reco_llm.md) if not done yet. That gives `~/chessmate_venv` (with `--system-site-packages`) and `~/voice_alienware.yaml`.
-5. **LLM settings with `ministral-3:8b`** (your copy, the repo file is not touched):
+5. **LLM settings with `mistral-small3.2:24b`** (your copy, the repo file is not touched):
    ```bash
    cd ~/repo_chessmate/PING-13-Chessmate-/ros2_ws
+   cp ~/llm_params_alienware.yaml ~/llm_params_alienware.yaml.bak 2>/dev/null   # keep your current copy, if any
    cp src/chessmate_llm/config/llm_params.yaml ~/llm_params_alienware.yaml
-   sed -i 's/^    model: .*/    model: "ministral-3:8b"/' ~/llm_params_alienware.yaml
-   sed -i 's/^    timeout_s: .*/    timeout_s: 15.0/' ~/llm_params_alienware.yaml
+   sed -i 's/^    model: .*/    model: "mistral-small3.2:24b"/' ~/llm_params_alienware.yaml
+   sed -i 's/^    timeout_s: .*/    timeout_s: 30.0/' ~/llm_params_alienware.yaml
    grep -n "model:\|timeout_s:\|ollama_host:" ~/llm_params_alienware.yaml
    ```
    `ollama_host: ""` means `http://localhost:11434`, which is right here (check `echo $CHESSMATE_OLLAMA_HOST` is empty).
 6. **Ollama:**
    ```bash
    systemctl status ollama --no-pager | head -3
-   ollama list                                 # ministral-3:8b; otherwise: ollama pull ministral-3:8b
+   ollama list                                 # mistral-small3.2:24b; otherwise: ollama pull mistral-small3.2:24b
    ```
 7. **Build:**
    ```bash
@@ -599,7 +600,7 @@ tmux attach -t chessmate
 The source lines are inside each pane, because a tmux pane doesn't run your `.bashrc` sourcing of ROS. `; exec bash` keeps the pane open after an error, so you can read it. If you don't want to speak, skip pane 1 and type in the board's text field.
 
 What to check during a game:
-1. After a **blunder**, a comment arrives on its own within about 3 s (`ministral-3:8b` on the GPU).
+1. After a **blunder**, a comment arrives on its own within about 3 s (`mistral-small3.2:24b` on the GPU).
 2. **No comment after every move:** the cooldown works.
 3. Say or type *"Qui est en train de gagner ?"*: the answer matches the evaluation bar.
 4. *"Quel coup tu me conseilles ?"*: the robot **never** gives the best move.
@@ -611,11 +612,11 @@ What to check during a game:
 
 | | Personal PC (Windows) | Alienware | Robot (Booster T1, Jetson Orin) |
 |---|---|---|---|
-| Role | chess logic, commentary with a small model | ROS nodes, fast virtual games, `ministral-3:8b` | final integration |
+| Role | chess logic, commentary with a small model | ROS nodes, fast virtual games, `mistral-small3.2:24b` | final integration |
 | OS / ROS | Windows 11, no ROS | Ubuntu 24.04, ROS 2 Jazzy (check `ls /opt/ros`) | Ubuntu 22.04, ROS 2 Humble |
 | Stockfish | Windows `.exe` from the `motor` branch, via `STOCKFISH_PATH` | `sudo apt install stockfish`, or the official Linux binary | `apt install stockfish` (arm64) or build with `make -j profile-build ARCH=armv8-dotprod` |
-| LLM | Ollama on localhost, `ministral-3:3b` on the CPU | Ollama service on localhost, `ministral-3:8b` on the GPU | `CHESSMATE_OLLAMA_HOST` = the Alienware's IP |
-| What to test | levels 1 and 3 (`--llm`) | levels 2 and 3 (`--ros`), latency, the 3b/8b comparison | level 4: Stockfish time per move and CPU load with Whisper and vision running |
+| LLM | Ollama on localhost, `ministral-3:3b` on the CPU | Ollama service on localhost, `mistral-small3.2:24b` on the GPU | `CHESSMATE_OLLAMA_HOST` = the Alienware's IP |
+| What to test | levels 1 and 3 (`--llm`) | levels 2 and 3 (`--ros`), latency, the 3b/24B comparison | level 4: Stockfish time per move and CPU load with Whisper and vision running |
 
 Two practical points:
 - **ROS 2 between the Alienware and the robot.** For level 4, the robot only calls the Alienware's Ollama over HTTP. The ROS nodes all run on the robot, so the Jazzy/Humble difference doesn't matter. If you want to watch the robot's topics from the Alienware, use the same `ROS_DOMAIN_ID` and stay on the same subnet. Plain `std_msgs` usually work between Jazzy and Humble; custom messages are not guaranteed to.
@@ -632,7 +633,7 @@ Each step can be shown on its own, and the first three need no robot.
 
 - [ ] Freeze the interfaces with the vision, manipulation and LLM people (JSON fields first, `chessmate_interfaces` later).
 - [ ] Write the pure-Python core (`game_manager`, `engine`, `analyzer`, `context_builder`), `chat_session.py` and their pytest suites on 15 to 20 test FENs (castling, en passant, promotion, stalemate, mate, repetition, known blunders). Done on the Windows PC.
-- [ ] Phase A on the Windows PC (`--llm`, `ministral-3:3b`), then on the Alienware: add `RosBridge` (`--ros`). First milestone: a virtual game on the Alienware where `/chessmate/llm/context` updates after each move and `ministral-3:8b` answers questions about it.
+- [ ] Phase A on the Windows PC (`--llm`, `ministral-3:3b`), then on the Alienware: add `RosBridge` (`--ros`). First milestone: a virtual game on the Alienware where `/chessmate/llm/context` updates after each move and `mistral-small3.2:24b` answers questions about it.
 - [ ] Add the event input, priorities, cooldown and the three prompt rules to `llm_node`. Second milestone: the robot comments on a blunder within about 3 s, without being asked.
 - [ ] Move `Game` and `StockfishEngine` into `game_node.py` (phase B) and test it alone (level 2), then with the window in view-only mode.
 - [ ] Calibrate three play levels (débutant, intermédiaire, fort) and the quality thresholds through team games on the virtual board.

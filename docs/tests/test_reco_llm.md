@@ -8,7 +8,135 @@ mic ──> chessmate_voice (asr_node, Whisper) ──/chessmate/asr/text──>
                                          /chessmate/llm/reply  <────────────┘   (read with ros2 topic echo)
 ```
 
-Checked against the code of branch `feature/llm-chat-TESTS`.
+Checked against the code of branch `feature/llm-chat-TESTS`; the quick start below is checked against `main` (Dec 18, 2026).
+
+**Model:** the Alienware now uses **`mistral-small3.2:24b`** (Mistral Small 3.2, 24B, ~15 GB of GPU memory), the same model as the `laptop_chat` game. Older versions of this guide used `ministral-3:8b`; replace the name if you go back to it.
+
+**Already set up once on this Alienware?** (the venv, the two settings files in your home folder, Ollama with `mistral-small3.2:24b`): go straight to the [quick start](#quick-start-the-environment-already-exists). Steps 0 to 7 below are the full first-time setup.
+
+---
+
+## Quick start: the environment already exists
+
+Use this when the Python environment and the settings were created during an earlier test, and you only want to update the code, start the nodes and check that everything works. About 10 minutes. Each check says which full step to go back to if it fails.
+
+> **Name of the environment.** This guide calls it `~/chessmate_venv`. If yours has another name (for example `~/chessmate_env`), use that name in every command below. To see which ones exist: `ls -d ~/*venv* ~/*env* 2>/dev/null`.
+
+### Q1. Update the code
+
+```bash
+deactivate 2>/dev/null                       # leave any active (…) environment
+cd ~/repo_chessmate/PING-13-Chessmate-
+git status                                   # modified files? see below
+git fetch origin
+git checkout main
+git pull
+ls ros2_ws/src                               # chessmate_game  chessmate_llm  chessmate_voice
+```
+If `git status` shows modified files:
+- **Only `ros2_ws/src/chessmate_llm/config/llm_params.yaml`**, because you changed the model **in the repo file**: put that change aside with `git stash` before `git checkout main` (`git stash pop` brings it back if you ever need it). The nodes use your copy in your home folder, where Q4 sets the model.
+- **Other files:** stop and ask who worked on the Alienware last, so their work isn't lost.
+
+### Q2. Check the environment (30 s)
+
+```bash
+source ~/chessmate_venv/bin/activate
+source /opt/ros/$(ls /opt/ros | head -1)/setup.bash
+python3 -c "import rclpy, faster_whisper, sounddevice, webrtcvad; print('OK')"
+```
+It must print `OK`.
+- **`No module named 'rclpy'`:** the environment no longer sees ROS. `laptop_chat/setup_alienware.sh` uses the same default folder (`~/chessmate_venv`) and, when it reinstalls, recreates it **without** `--system-site-packages`. Turn that option back on without reinstalling anything:
+  ```bash
+  sed -i 's/^include-system-site-packages = false/include-system-site-packages = true/' ~/chessmate_venv/pyvenv.cfg
+  ```
+  Then run the check again. If it still fails, recreate the environment (step 2).
+- **`No module named 'faster_whisper'`** (or `sounddevice`, `webrtcvad`): `pip install "numpy<2" faster-whisper sounddevice webrtcvad-wheels` in the active environment.
+
+### Q3. Rebuild the packages (always, after a `git pull`)
+
+The code of the nodes changed since the first test (`llm_node` now uses `chat_session.py` and listens to `/chessmate/llm/event`), so the old build is out of date. In the same terminal (environment active):
+```bash
+cd ~/repo_chessmate/PING-13-Chessmate-/ros2_ws
+rm -rf build/chessmate_llm install/chessmate_llm   # forces a clean rebuild of the LLM package
+colcon build --packages-select chessmate_voice chessmate_llm chessmate_game
+source install/setup.bash
+ros2 pkg executables chessmate_llm                 # -> llm_node, ollama_cli
+ros2 pkg executables chessmate_voice               # -> asr_node
+```
+It must end with `Summary: 3 packages finished`. If not, read the first error (step 3.1).
+
+### Q4. Refresh the LLM settings copy
+
+`~/llm_params_alienware.yaml` was copied from an older `llm_params.yaml`: it lacks the new prompt rules and settings. It also holds **your model change**, and copying the repo file again would reset the model to the repo's `ministral-3:8b`. So: keep a backup, copy the new file, then set `mistral-small3.2:24b` again:
+```bash
+cp ~/llm_params_alienware.yaml ~/llm_params_alienware.yaml.bak          # your current copy, just in case
+cp src/chessmate_llm/config/llm_params.yaml ~/llm_params_alienware.yaml
+sed -i 's/^    model: .*/    model: "mistral-small3.2:24b"/' ~/llm_params_alienware.yaml
+sed -i 's/^    timeout_s: .*/    timeout_s: 30.0/' ~/llm_params_alienware.yaml
+grep -n "model:\|timeout_s:\|ollama_host:" ~/llm_params_alienware.yaml
+```
+Expected: `model: "mistral-small3.2:24b"`, `timeout_s: 30.0`, `ollama_host: ""`.
+- **The exact model name** must be the one `ollama list` shows (Q5). If it differs, for example `mistral-small3.2:latest`, put that name in the `sed` line instead.
+- **If you had changed other values** in your copy (temperature, prompt…), see them with `diff ~/llm_params_alienware.yaml.bak ~/llm_params_alienware.yaml` and apply them again.
+- **Why 30 s instead of 15 s:** a 24B model takes longer to load and to answer. 15 s can time out on the first question.
+The voice settings (`~/voice_alienware.yaml`) don't need to change. Check they're there: `grep -n "model:\|device:" ~/voice_alienware.yaml` (if the file is missing: step 3.4).
+
+### Q5. Check Ollama
+
+```bash
+ollama list | grep mistral-small            # must print a line with mistral-small3.2:24b
+echo "[$CHESSMATE_OLLAMA_HOST]"              # must print [] (empty), otherwise: unset CHESSMATE_OLLAMA_HOST
+```
+If `ollama list` fails: `sudo systemctl start ollama` (step 3.2). If the model is missing: `ollama pull mistral-small3.2:24b` (~15 GB).
+
+**GPU memory:** `mistral-small3.2:24b` uses ~15 GB of the 24 GB. With Whisper on the GPU (option B of step 3.4, `large-v3-turbo`, ~2 GB) it still fits. Don't run the `laptop_chat` game or `python -m chessmate_chat` at the same time with another model, or one of them is pushed to the CPU and becomes very slow. While the nodes run, `ollama ps` must show `100% GPU`.
+
+### Q6. Start the nodes
+
+Open 4 terminals (`Ctrl+Shift+T` adds a tab). In **each** one, first run the source lines:
+```bash
+source /opt/ros/$(ls /opt/ros | head -1)/setup.bash
+source ~/repo_chessmate/PING-13-Chessmate-/ros2_ws/install/setup.bash
+```
+In **terminal 3 only**, run `source ~/chessmate_venv/bin/activate` **before** those two lines.
+
+| Terminal | Command | Expected |
+|---|---|---|
+| 1. LLM node | `ros2 launch chessmate_llm llm.launch.py params_file:=$HOME/llm_params_alienware.yaml` | `Prêt : /chessmate/asr/text + /chessmate/llm/event -> mistral-small3.2:24b@http://localhost:11434 -> /chessmate/llm/reply`, then `Modèle mistral-small3.2:24b chargé (… s)` (10–30 s the first time) |
+| 2. Answers | `ros2 topic echo /chessmate/llm/reply` | waits |
+| 3. Voice node | `ros2 run chessmate_voice asr_node --ros-args --params-file ~/voice_alienware.yaml` (option B: the `export LD_LIBRARY_PATH=…` line of step 3.4 first) | `Whisper '…' loaded in … s`, then `Listening (fr)...` |
+| 4. Checks | the commands of Q7 | |
+
+### Q7. Check that everything works
+
+Run these in **terminal 4**, in order. Each one tests one more link of the chain:
+
+1. **Both nodes are running:**
+   ```bash
+   ros2 node list                                   # /chessmate_asr and /chessmate_llm
+   ros2 topic info /chessmate/asr/text -v           # Publisher count: 1 (chessmate_asr), Subscription count: 1 (chessmate_llm)
+   ```
+2. **The LLM answers a typed sentence** (no microphone involved):
+   ```bash
+   ros2 topic pub --once /chessmate/asr/text std_msgs/msg/String "{data: 'Bonjour Chessmate, tu vas bien ?'}"
+   ```
+   Terminal 1: `Entendu : "Bonjour Chessmate, tu vas bien ?"`, then `Réponse (… s) : "…"`. Terminal 2: the same answer.
+3. **The voice reaches the LLM:** close any other program that uses the microphone (`voice_chat.py`, `python -m chessmate_chat`), then say *"C'est quoi le roque ?"* and stay silent for 1 s. Expected, in order:
+   - terminal 3: `[… s] C'est quoi le roque ?  (conf 0.…)`;
+   - terminal 1: `Entendu : "C'est quoi le roque ?"`, then the answer;
+   - terminal 2: the answer.
+4. **Reset works:**
+   ```bash
+   ros2 service call /chessmate_llm/reset_history std_srvs/srv/Trigger    # success: True
+   ```
+5. *(Optional)* **The game events** (the new `/chessmate/llm/event` input): run the automatic test with the LLM node still running in terminal 1:
+   ```bash
+   cd ~/repo_chessmate/PING-13-Chessmate-
+   python3 -B tests_game/ros_event_test.py
+   ```
+   Stay silent while it runs: the voice node is still listening and would add your words to the test. It must end with `6/6 vérifications OK`. Details: [GAME_TEST_ALIENWARE.md](GAME_TEST_ALIENWARE.md), level 2.
+
+**If 1 to 4 pass, the whole chain works** (microphone → Whisper → `asr_node` → `llm_node` → Ollama → reply). Then note your results as in step 7, and stop everything with `Ctrl+C` in each terminal. If one check fails, find the symptom in [Troubleshooting](#troubleshooting).
 
 ---
 
@@ -117,17 +245,17 @@ ros2 pkg executables chessmate_voice    # -> chessmate_voice asr_node
 ollama list
 curl http://localhost:11434/api/tags
 ```
-`ministral-3:8b` must appear in both. If not: `sudo systemctl start ollama` and/or `ollama pull ministral-3:8b`.
+`mistral-small3.2:24b` must appear in both. If not: `sudo systemctl start ollama` and/or `ollama pull mistral-small3.2:24b`.
 
 ### 3.3 LLM settings (your copy, the repo file is not touched)
 
 ```bash
 cp src/chessmate_llm/config/llm_params.yaml ~/llm_params_alienware.yaml
-sed -i 's/^    model: .*/    model: "ministral-3:8b"/' ~/llm_params_alienware.yaml
-sed -i 's/^    timeout_s: .*/    timeout_s: 15.0/' ~/llm_params_alienware.yaml
+sed -i 's/^    model: .*/    model: "mistral-small3.2:24b"/' ~/llm_params_alienware.yaml
+sed -i 's/^    timeout_s: .*/    timeout_s: 30.0/' ~/llm_params_alienware.yaml
 grep -n "model:\|timeout_s:\|ollama_host:" ~/llm_params_alienware.yaml
 ```
-Expected: `model: "ministral-3:8b"`, `timeout_s: 15.0`, `ollama_host: ""`. An empty `ollama_host` means `$CHESSMATE_OLLAMA_HOST` if set, otherwise `http://localhost:11434`. That's right here, as long as you haven't exported `CHESSMATE_OLLAMA_HOST` to another address (`echo $CHESSMATE_OLLAMA_HOST` must print an empty line).
+Expected: `model: "mistral-small3.2:24b"`, `timeout_s: 30.0`, `ollama_host: ""`. An empty `ollama_host` means `$CHESSMATE_OLLAMA_HOST` if set, otherwise `http://localhost:11434`. That's right here, as long as you haven't exported `CHESSMATE_OLLAMA_HOST` to another address (`echo $CHESSMATE_OLLAMA_HOST` must print an empty line).
 
 ### 3.4 Voice settings (your copy, replaces the robot's `voice.yaml`)
 
@@ -190,8 +318,8 @@ source ~/chessmate_venv/bin/activate
 ros2 launch chessmate_llm llm.launch.py params_file:=$HOME/llm_params_alienware.yaml
 ```
 Expected log:
-- `Prêt : /chessmate/asr/text -> ministral-3:8b@http://localhost:11434 -> /chessmate/llm/reply`
-- a few seconds later: `Modèle ministral-3:8b chargé (… s)`
+- `Prêt : /chessmate/asr/text + /chessmate/llm/event -> mistral-small3.2:24b@http://localhost:11434 -> /chessmate/llm/reply` (older versions don't show the `+ /chessmate/llm/event` part)
+- 10–30 s later (loading 15 GB): `Modèle mistral-small3.2:24b chargé (… s)`
 
 Leave it open.
 
@@ -288,7 +416,7 @@ Find the **first** terminal where something goes wrong, then:
 |---|---|---|
 | `Package 'chessmate_llm' not found` | Source lines not run in this terminal, or build failed | Source lines; redo step 3.1 and read the first error |
 | `ModuleNotFoundError: No module named 'faster_whisper'` (or `sounddevice`, `webrtcvad`) when the voice node starts | venv not active in this terminal | `source ~/chessmate_venv/bin/activate`, then the source lines, then start again |
-| `No module named 'rclpy'` with the venv active | venv created without `--system-site-packages` | Recreate it (step 2.2) |
+| `No module named 'rclpy'` with the venv active | venv created without `--system-site-packages`, or recreated by `laptop_chat/setup_alienware.sh` | Turn the option back on in `pyvenv.cfg` (quick start Q2), or recreate it (step 2.2) |
 | `OSError: PortAudio library not found` | Missing system library | `sudo apt install libportaudio2` |
 | `PermissionError: '/home/booster'` or Whisper model not found | Node started with the robot's `voice.yaml` (via `voice.launch.py`) | Start with `ros2 run … --params-file ~/voice_alienware.yaml` (step 6) |
 | `libcublas…` / `libcudnn…` / `CUDA` error at voice start | Option B without the GPU libraries | `export LD_LIBRARY_PATH=…` from step 3.4, or use option A |

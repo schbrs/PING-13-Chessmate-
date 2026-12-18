@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# CHESSMATE : test du jeu + LLM sur l'Alienware (Ubuntu, ministral-3:8b). Voir docs/tests/GAME_TEST_ALIENWARE.md.
+# CHESSMATE : test du jeu + LLM sur l'Alienware (Ubuntu, mistral-small3.2:24b). Voir docs/tests/GAME_TEST_ALIENWARE.md.
 #
-#   bash tests_game/test_game_alienware.sh                vérifications + tests unitaires + partie (ministral-3:8b)
+#   bash tests_game/test_game_alienware.sh                vérifications + tests unitaires + partie (mistral-small3.2:24b)
 #   bash tests_game/test_game_alienware.sh check          vérifications seulement
 #   bash tests_game/test_game_alienware.sh unit           tests unitaires seulement (niveau 1)
 #   bash tests_game/test_game_alienware.sh game           partie seulement (niveau 3, sans ROS)
@@ -9,7 +9,7 @@
 #   MODEL=ministral-3:3b COOLDOWN=0 bash tests_game/test_game_alienware.sh game
 
 STEP="${1:-all}"
-MODEL="${MODEL:-ministral-3:8b}"
+MODEL="${MODEL:-mistral-small3.2:24b}"
 OLLAMA="${OLLAMA_HOST_URL:-${CHESSMATE_OLLAMA_HOST:-http://localhost:11434}}"
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO" || exit 1
