@@ -7,6 +7,7 @@ import tkinter as tk
 from tkinter import messagebox
 
 from chess_game.analysis import Analyzer
+from chessmate_chat.config import DEFAULT_CONFIG as CHAT_CONFIG, load_config as load_chat_config
 from chess_game.commentator import DEFAULT_CONFIG, MODES, load_config, make_llm, persona
 from chess_game.game import StockfishEngine, find_stockfish
 from chess_game.gui import ChessApp
@@ -20,12 +21,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--mode", choices=MODES, default=MODES[-1],
                    help="stockfish: Chessmate also gets the analysis of your moves; alone: only the position")
     p.add_argument("--no-llm", action="store_true", help="play without Chessmate talking")
+    p.add_argument("--voice", choices=("robot", "local", "off"),
+                   help="push-to-talk microphone (default: [voice] source)")
     return p.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    cfg = load_config(args.config, {("partner", "model"): args.model})
+    cfg = load_config(args.config, {("partner", "model"): args.model, ("voice", "source"): args.voice})
     root = tk.Tk()
     root.withdraw()
     try:
@@ -45,8 +48,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[info] Chessmate : {cfg['partner']['model']} (mode {args.mode})")
     try:
         g = cfg["game"]
+        voice = None
+        if partner and cfg["voice"]["source"] != "off":
+            voice = dict(cfg["voice"], asr=load_chat_config(CHAT_CONFIG)["asr"])
         ChessApp(root, engine, partner, TalkPolicy.from_config(cfg["talk"]), level=g["level"], clock=g["clock"],
-                 move_delay_s=float(g["move_delay_s"]))
+                 move_delay_s=float(g["move_delay_s"]), voice=voice)
     except Exception:
         engine.close()
         root.destroy()

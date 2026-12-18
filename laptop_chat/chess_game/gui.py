@@ -2,7 +2,8 @@
 
 The board, side panel and move handling come from the team's prototype (branch `motor`,
 CHESSMATE/chessmate.py, GPL-3.0-or-later). Added: the "Chessmate" panel under the board, where
-Chessmate talks when it wants (after a move, on its own move, after a silence) and answers questions.
+Chessmate talks when it wants (after a move, on its own move, after a silence) and answers questions,
+typed or spoken with the push-to-talk button (voice.py: robot microphone + Whisper).
 LLM calls run in a background thread and send their text to the window through a queue.
 """
 from __future__ import annotations
@@ -21,6 +22,7 @@ from chess_game.game import LEVELS, Game, StockfishEngine, find_stockfish
 from chess_game.clock import CONTROLS, DEFAULT_CONTROL, ChessClock, clock_text, clock_words
 from chess_game.partner import (Partner, TalkPolicy, speak_after_own_move, speak_after_player_move,
                                 time_out_words)
+from chess_game.voice import PushToTalk, make_source, make_transcriber, seconds
 from chessmate_chat.llm import LlmError
 
 BG = "#172a27"
@@ -33,6 +35,7 @@ LAST_DARK = "#b3b76d"
 TEXT = "#f1f3ea"
 MUTED = "#a5b8af"
 ACCENT = "#a8c9a8"
+RECORDING = "#d9776f"
 UI_FONT = "DejaVu Sans"            # installed by default on Ubuntu (fonts-dejavu-core)
 UI_FONT_MONO = "DejaVu Sans Mono"  # same package, fixed width for the move history
 
@@ -40,7 +43,7 @@ UI_FONT_MONO = "DejaVu Sans Mono"  # same package, fixed width for the move hist
 class ChessApp:
     def __init__(self, root: tk.Tk, engine: StockfishEngine, partner: Partner | None = None,
                  policy: TalkPolicy | None = None, level: str = "Débutant", clock: str = DEFAULT_CONTROL,
-                 move_delay_s: float = 5.0) -> None:
+                 move_delay_s: float = 5.0, voice: dict | None = None) -> None:
         self.root = root
         self.engine = engine
         self.partner = partner              # None = Chessmate does not talk
@@ -61,6 +64,14 @@ class ChessApp:
         self.engine_started = 0.0
         self.future: Future[chess.Move] | None = None      # Stockfish's move being computed
         self.closed = False
+        # push-to-talk: voice = [voice] of chess_config.toml + "asr" (Whisper settings), None = no button
+        self.voice = voice if partner and voice and voice.get("source") in ("robot", "local") else None
+        self.voice_executor = ThreadPoolExecutor(max_workers=1)    # Whisper: loading, then transcriptions
+        self.ptt: PushToTalk | None = None
+        self.transcriber = None
+        self.voice_ready = False
+        self.recording = False
+        self.transcribing = False
         self.game = Game()
         self.game_id = object()
         self.selected: chess.Square | None = None
@@ -94,6 +105,8 @@ class ChessApp:
         if self.partner:
             self.llm_executor.submit(self.prepare_llm)
             self.root.after(1000, self.check_idle)
+        if self.voice:
+            self.voice_executor.submit(self.prepare_voice)
         else:
             self.say_info("Chessmate ne parle pas (--no-llm).")
 
@@ -175,6 +188,13 @@ class ChessApp:
         entry.bind("<Return>", lambda _e: self.ask())
         self.ask_button = ttk.Button(talk, text="Demander à Chessmate", command=self.ask)
         self.ask_button.grid(row=2, column=1)
+        if self.voice:
+            self.talk_button = tk.Button(talk, bg=PANEL, fg=TEXT, activebackground=RECORDING, relief="flat",
+                                         font=(UI_FONT, 11, "bold"), pady=6, cursor="hand2")
+            self.talk_button.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+            self.talk_button.bind("<ButtonPress-1>", lambda _e: self.voice_press())
+            self.talk_button.bind("<ButtonRelease-1>", lambda _e: self.voice_release())
+            self.update_talk_button()
 
     def square_at(self, col: int, row: int) -> chess.Square:
         if self.game.human_color == chess.WHITE:
@@ -512,9 +532,12 @@ class ChessApp:
 
     def ask(self) -> None:
         question = self.question.get().strip()
+        self.question.set("")
+        self.ask_text(question)
+
+    def ask_text(self, question: str) -> None:
         if not question or not self.partner:
             return
-        self.question.set("")
         if not self.llm_ready:
             self.say_info("Chessmate n'est pas encore prêt.")
             return
@@ -526,6 +549,82 @@ class ChessApp:
 
     def ask_job(self, question: str, board: chess.Board, color: chess.Color, status: str) -> None:
         self.speak(self.partner.ask(question, board, color, status))
+
+    # ---------- push-to-talk ----------
+    # The microphone stream runs in PushToTalk's thread; Whisper runs in voice_executor;
+    # what was heard comes back through llm_queue as ("heard", text) and is asked like a typed question.
+    def mic_name(self) -> str:
+        return "micro du robot" if self.voice["source"] == "robot" else "micro du PC"
+
+    def prepare_voice(self) -> None:
+        log = lambda text: self.llm_queue.put(("info", text))     # noqa: E731
+        try:
+            source = make_source(self.voice, log)
+            self.ptt = PushToTalk(source, max_s=float(self.voice["max_press_s"]), log=log)
+            self.ptt.start()
+            log(f"Chargement de Whisper ({self.voice['asr']['model']}) ...")
+            self.transcriber = make_transcriber(self.voice["asr"], log)
+            self.voice_ready = True
+            log(f"Micro prêt : {source.describe()}. Maintenez le bouton pour parler.")
+        except Exception as e:  # noqa: BLE001 - no voice, but the game and the typed questions still work
+            log(f"Micro indisponible : {e}")
+        self.llm_queue.put(("voice", ""))
+
+    def update_talk_button(self) -> None:
+        b = self.talk_button
+        if self.recording:
+            b.config(text="Je vous écoute… relâchez pour envoyer", bg=RECORDING, fg=BG)
+        elif self.transcribing:
+            b.config(text="Transcription…", bg=PANEL, fg=MUTED)
+        elif self.voice_ready:
+            b.config(text=f"Maintenir pour parler ({self.mic_name()})", bg=ACCENT, fg=BG)
+        else:
+            b.config(text=f"Micro en préparation ({self.mic_name()})…", bg=PANEL, fg=MUTED)
+
+    def voice_press(self) -> None:
+        if self.recording or self.closed:
+            return
+        if not self.voice_ready:
+            self.say_info("Le micro n'est pas prêt.")
+            return
+        if self.transcribing:
+            self.say_info("Attendez la fin de la transcription.")
+            return
+        if not self.ptt.connected():
+            self.say_info("Le micro du robot n'envoie rien : lancez robot/mic_streamer.py sur le robot."
+                          if self.voice["source"] == "robot" else "Le micro du PC n'envoie rien.")
+            return
+        self.recording = True
+        self.player_active()
+        self.ptt.press()
+        self.update_talk_button()
+
+    def voice_release(self) -> None:
+        if not self.recording:
+            return
+        self.recording = False
+        pcm = self.ptt.release()
+        if seconds(pcm) < float(self.voice["min_press_s"]):
+            self.say_info("Trop court : maintenez le bouton pendant que vous parlez.")
+        else:
+            self.transcribing = True
+            self.voice_executor.submit(self.transcribe_job, pcm)
+        self.update_talk_button()
+
+    def transcribe_job(self, pcm: bytes) -> None:
+        try:
+            text, confidence, spent = self.transcriber.transcribe(pcm)
+            self.llm_queue.put(("debug", f"a entendu {seconds(pcm):.1f} s de parole "
+                                         f"(Whisper {spent:.2f} s, confiance {confidence:.2f})"))
+            if text:
+                self.llm_queue.put(("heard", text))
+            else:
+                self.llm_queue.put(("info", "Je n'ai rien compris, réessayez."))
+        except Exception as e:  # noqa: BLE001
+            self.llm_queue.put(("info", f"Erreur de Whisper : {e}"))
+        finally:
+            self.transcribing = False
+            self.llm_queue.put(("voice", ""))
 
     def speak(self, pieces: Iterator[str]) -> None:
         t0 = time.monotonic()
@@ -554,7 +653,13 @@ class ChessApp:
         try:
             while True:
                 kind, text = self.llm_queue.get_nowait()
-                self.write_talk(kind, text)
+                if kind == "heard":
+                    self.ask_text(text)
+                elif kind == "voice":
+                    if self.voice:
+                        self.update_talk_button()
+                else:
+                    self.write_talk(kind, text)
         except queue.Empty:
             pass
         self.root.after(50, self.drain_llm_queue)
@@ -590,5 +695,8 @@ class ChessApp:
         self.closed = True
         self.root.destroy()
         self.llm_executor.shutdown(wait=False, cancel_futures=True)
+        self.voice_executor.shutdown(wait=False, cancel_futures=True)
+        if self.ptt:
+            self.ptt.close()
         self.executor.shutdown(wait=True, cancel_futures=True)
         self.engine.close()

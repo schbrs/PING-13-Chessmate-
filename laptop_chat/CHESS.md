@@ -74,8 +74,23 @@ Stockfish comes from the Ubuntu package (`/usr/games/stockfish`). To use another
 ./run_chess.sh --mode alone                             # approach 1: no Stockfish facts for the LLM
 ./run_chess.sh --no-llm                                 # only the game, Chessmate silent
 ./run_chess.sh --model other-model                      # another Ollama model for Chessmate
+./run_chess.sh --voice local                            # push-to-talk with the laptop's microphone
+./run_chess.sh --voice off                              # no push-to-talk button
 ```
 Everything Chessmate says also appears in the terminal, with its timings.
+
+### Talking with your voice (push-to-talk)
+Under the Chessmate panel, the button **"Maintenir pour parler (micro du robot)"**: hold it, speak in French, release. Whisper turns what you said into text, and it is asked to Chessmate exactly like a typed question (advice and analysis included).
+
+By default the audio comes from the **robot's microphone** (`[voice] source = "robot"` in `chess_config.toml`). On the robot, start the streamer once (same as for the voice chat, see [README.md](README.md)):
+```bash
+bash /opt/booster/RTCCli/bin/load_device.sh
+python3 mic_streamer.py --host <laptop-IP> --port 5005
+```
+The robot streams all the time, but the game keeps the audio **only while the button is held**: nothing else is recorded or transcribed. If the robot sends nothing, the button says so instead of recording.
+- Whisper uses the `[asr]` settings of `chat_config.toml` (by default `large-v3` on the GPU, ~3.5 GB, next to the LLM's ~15 GB). It loads in the background at start: the button turns green when it is ready.
+- Don't run `./run_chat.sh --source robot` at the same time: both listen on port 5005.
+- Presses shorter than 0.3 s are ignored, and speech is cut after 30 s (`min_press_s`, `max_press_s`).
 
 ## The benchmark
 
@@ -127,6 +142,7 @@ Every function, with its parameters, types and return values: [CHESS_REFERENCE.m
 |---|---|
 | `chess_game/__main__.py`, `gui.py` | Game window (from `motor`) + Chessmate panel, clocks, move delay. Decides when Chessmate talks (after your move or its own, after a silence, at the end); LLM calls run in a background thread |
 | `chess_game/partner.py` | Chessmate as a partner: the talk rules (`TalkPolicy`), analysis on demand (`wants_analysis`, `position_facts`), the tone per level (`TONES`), what the LLM is told, one memory for everything |
+| `chess_game/voice.py` | Push-to-talk: keeps the microphone audio (robot or laptop) only while the button is held; Whisper comes from `chessmate_chat` |
 | `chess_game/clock.py` | The chess clock (`ChessClock`) and the time controls (`CONTROLS`) |
 | `chess_game/legality.py` | Finds the moves Chessmate suggests in its words and checks they are legal, with the reason when they are not |
 | `chess_game/game.py` | Game state and Stockfish opponent (from `motor`); finds Stockfish (`STOCKFISH_PATH`, PATH, `/usr/games`) |
@@ -137,7 +153,7 @@ Every function, with its parameters, types and return values: [CHESS_REFERENCE.m
 | `chess_game/score.py`, `bench.py`, `truth.py` | Scoring, benchmark, correct answers |
 | `chess_config.toml` | Models and prompts of the two roles |
 | `run_chess.sh`, `setup_alienware.sh` | Start / install |
-| `tests/test_chess.py`, `tests/test_chess_stockfish.py`, `tests/test_partner.py` | 39 tests, without Ollama or GPU. Two use the real Stockfish if it is installed |
+| `tests/test_chess.py`, `tests/test_chess_stockfish.py`, `tests/test_partner.py`, `tests/test_voice.py` | 43 tests, without Ollama, GPU or microphone. Two use the real Stockfish if it is installed |
 
 ## Status
 

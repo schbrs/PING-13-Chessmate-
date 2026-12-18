@@ -67,6 +67,8 @@ bench.main()
 |---|---|---|
 | Tk main thread | window, clicks, drawing, `write_talk()` | — |
 | engine thread (`ChessApp.executor`, 1 worker) | `StockfishEngine.best_move()` | a `Future`, polled every 70 ms by `poll_engine()` |
+| microphone thread (`PushToTalk._listen`, daemon) | reads the robot's (or laptop's) audio all the time, keeps it only while the button is held | `PushToTalk.release()` (with a lock) |
+| voice thread (`ChessApp.voice_executor`, 1 worker) | `prepare_voice()` (loads Whisper), `transcribe_job()` | `llm_queue`: `("heard", text)` and `("voice", "")` |
 | LLM thread (`ChessApp.llm_executor`, 1 worker) | `prepare_llm()`, `player_move_job()`, `own_move_job()`, `idle_job()`, `time_out_job()`, `ask_job()`, `Partner.reset()`, and the Stockfish analysis **[stockfish]** | `llm_queue` (`queue.Queue`), drained every 50 ms by `drain_llm_queue()` |
 
 Tkinter is only touched from the main thread. The other threads only put messages in the queue.
@@ -86,7 +88,8 @@ Tkinter is only touched from the main thread. The other threads only put message
 - `config: str`: path of `chess_config.toml`;
 - `model: str | None`: overrides `[partner] model`;
 - `mode: str`: `"alone"` or `"stockfish"`; the default is the last of `MODES`, so `"stockfish"` on branch 2;
-- `no_llm: bool`: play with Chessmate silent.
+- `no_llm: bool`: play with Chessmate silent;
+- `voice: str | None`: `"robot"`, `"local"` or `"off"`, overrides `[voice] source`.
 
 ### `main(argv=None) -> int`
 | Parameter | Type | Meaning |
@@ -94,12 +97,13 @@ Tkinter is only touched from the main thread. The other threads only put message
 | `argv` | `list[str] \| None` | passed to `parse_args()` |
 
 **What it does:**
-1. Loads the config, applying `--model`.
+1. Loads the config, applying `--model` and `--voice`.
 2. Creates a hidden `tk.Tk()` and starts Chessmate's engine, `StockfishEngine(find_stockfish())`. If Stockfish is missing, it shows an error box and returns `1`.
 3. Unless `--no-llm`:
    - **[stockfish]** In mode `stockfish`, it starts a **second** `StockfishEngine` and an `Analyzer(..., depth=[analysis] depth)`. `Analyzer.review` becomes the `review` function given to the `Partner`.
    - It builds `Partner(make_llm(cfg, "partner"), persona(), [partner] rules, mode, review)`.
-4. Creates `ChessApp(root, engine, partner, TalkPolicy.from_config(cfg["talk"]), level, clock, move_delay_s)` (the last three from `[game]`) and runs `root.mainloop()`. **[stockfish]** When the window closes, it closes the analysis Stockfish.
+4. Unless `--no-llm` or `[voice] source = "off"`, builds `voice` = the `[voice]` section plus `asr` = the `[asr]` section of `chat_config.toml`.
+5. Creates `ChessApp(root, engine, partner, TalkPolicy.from_config(cfg["talk"]), level, clock, move_delay_s, voice)` (`level`, `clock`, `move_delay_s` from `[game]`) and runs `root.mainloop()`. **[stockfish]** When the window closes, it closes the analysis Stockfish.
 
 **Returns:** the exit code, `0` (OK) or `1` (Stockfish not found), given to `sys.exit()`.
 
@@ -114,7 +118,9 @@ Tkinter is only touched from the main thread. The other threads only put message
 **Constants:** `BG`, `PANEL`, `LIGHT`, `DARK`, `SELECT`, `LAST_LIGHT`, `LAST_DARK`, `TEXT`, `MUTED`, `ACCENT` (`str`, hex colours); `UI_FONT`, `UI_FONT_MONO` (DejaVu fonts, installed on Ubuntu).
 
 ### `class ChessApp`
-#### `__init__(root, engine, partner=None, policy=None, level="Débutant", clock="10 min", move_delay_s=5.0)`
+#### `__init__(root, engine, partner=None, policy=None, level="Débutant", clock="10 min", move_delay_s=5.0, voice=None)`
+`voice: dict | None`: the `[voice]` settings plus `"asr"` (Whisper settings); `None`, no `partner` or `source = "off"` = no push-to-talk button.
+
 | Parameter | Type | Meaning |
 |---|---|---|
 | `root` | `tk.Tk` | main window |
@@ -197,13 +203,26 @@ Tkinter is only touched from the main thread. The other threads only put message
 | `write_talk(kind, text)` | `str`, `str` | `None` | Tk thread | writes to the panel **and** prints to the terminal |
 | `close()` | — | `None` | Tk thread | closes the window, stops the LLM thread without waiting, waits for Stockfish's move, closes Stockfish |
 
+#### Push-to-talk (new)
+| Method | Parameters | Returns | Runs in | Role |
+|---|---|---|---|---|
+| `prepare_voice()` | — | `None` | voice thread | `make_source()` (robot: opens the TCP server on `listen_port`), starts `PushToTalk`, loads Whisper with `make_transcriber()`, sets `voice_ready`. A failure becomes `("info", "Micro indisponible : …")`; the game goes on without voice |
+| `mic_name()` | — | `str` | Tk thread | `"micro du robot"` or `"micro du PC"` |
+| `update_talk_button()` | — | `None` | Tk thread | the button's text and colour: recording (red), transcribing, ready (green), loading |
+| `voice_press()` | — | `None` | Tk thread (`<ButtonPress-1>`) | refuses (info line) if Whisper is not ready, a transcription is running, or no audio arrived in the last second; otherwise `player_active()` and `PushToTalk.press()` |
+| `voice_release()` | — | `None` | Tk thread (`<ButtonRelease-1>`) | `PushToTalk.release()`; shorter than `min_press_s`: "Trop court"; otherwise submits `transcribe_job()` |
+| `transcribe_job(pcm)` | `bytes` (16 kHz mono int16) | `None` | voice thread | `Transcriber.transcribe()`; puts `("heard", text)`, or "Je n'ai rien compris" when Whisper hears nothing; a `"debug"` line with the timings |
+| `ask_text(question)` | `str` | `None` | Tk thread | what `ask()` did, for a typed question (`ask()` reads the entry) or a heard one |
+
 **Queue message kinds (`kind`):**
 - `"start"`: begins a "Chessmate :" line;
 - `"piece"`: a piece of text;
 - `"end"`: timings in grey;
 - `"you"`: what you typed;
 - `"info"`: a grey `[…]` line;
-- `"debug"`: terminal only, why Chessmate stayed quiet (`[Chessmate se tait après votre coup (bon)]`).
+- `"debug"`: terminal only, why Chessmate stayed quiet (`[Chessmate se tait après votre coup (bon)]`);
+- `"heard"`: what Whisper heard, asked with `ask_text()` (not written directly);
+- `"voice"`: refresh the push-to-talk button.
 
 ---
 
@@ -442,6 +461,31 @@ All of them raise `LlmError` if Ollama fails; `ChessApp.speak()` shows it.
 | `castle_reason(board, color, kingside)` | `chess.Board`, `chess.Color`, `bool` | `str`: "le roi ou cette tour a déjà bougé", "il y a encore des pièces entre le roi et la tour (fou en f1)", or "le roi est en échec ou passerait par une case attaquée" |
 | `why_illegal(board, player_color, mention)` | `chess.Board`, `chess.Color`, `Mention` | `str` for the retry prompt: the castling reason, or "aucun pion ne peut faire ce coup. Coups possibles de ce type de pièce : …" |
 | `without_sentences(text, sentences)` | `str`, `list[str]` | `str`: the text without those sentences |
+
+---
+
+## 5e. `chess_game/voice.py` — push-to-talk
+
+**Purpose:** the microphone for the push-to-talk button. The audio source runs all the time in a background thread, but the audio is kept only between `press()` and `release()`.
+
+**Constants:** `BYTES_PER_S = 32000` (16 kHz, 16-bit mono).
+
+### `class PushToTalk`
+| Member | Type | Meaning |
+|---|---|---|
+| `__init__(source, max_s=30.0, log=print)` | `Source` (`RobotStream` or `LocalMic`), `float`, `Callable[[str], object]` | `max_s`: longest kept speech |
+| `start()` | — → `None` | starts the daemon thread that reads `source.read()` |
+| `connected(now=None)` | `float \| None` → `bool` | audio arrived in the last second (the robot's streamer is running) |
+| `press()` | — → `None` | empties the buffer and starts keeping audio |
+| `release()` | — → `bytes` | stops keeping audio and returns what was kept |
+| `close()` | — → `None` | closes the source |
+
+### Functions
+| Function | Parameters | Returns |
+|---|---|---|
+| `seconds(pcm)` | `bytes` | `float`: length of the audio |
+| `make_source(voice, log)` | `dict` (`[voice]`), `Callable` | `RobotStream(listen_host, listen_port)` for `"robot"`, else `LocalMic(input_device)` (from `chessmate_chat.audio`) |
+| `make_transcriber(asr, log)` | `dict` (`[asr]` of `chat_config.toml`), `Callable` | `chessmate_chat.asr.Transcriber` (falls back to the CPU if CUDA fails) |
 
 ---
 
@@ -837,7 +881,7 @@ Every Ollama problem (unreachable, HTTP error, invalid data, stream cut) is rais
 | Script | System | Does |
 |---|---|---|
 | `setup_alienware.sh` | Ubuntu | full install. For chess it adds `python3-tk`, `stockfish` (apt) and `chess` (pip). Skips what is already there |
-| `run_chess.sh [args]` / `run_chess.sh bench [args]` | Ubuntu | activates `~/chessmate_venv`, then `python -m chess_game` or `python -m chess_game.bench` |
+| `run_chess.sh [args]` / `run_chess.sh bench [args]` | Ubuntu | activates `~/chessmate_venv`, puts the pip CUDA libraries on `LD_LIBRARY_PATH` (for Whisper), then `python -m chess_game` or `python -m chess_game.bench` |
 
 ## 15. Tests
 
@@ -846,6 +890,7 @@ Every Ollama problem (unreachable, HTTP error, invalid data, stream cut) is rais
 | `tests/test_chess.py` (14) | French descriptions, win chances and quality, the truth file, Stockfish review (real Stockfish, skipped if absent), `Game.play`, scoring, prompts and who played each move, the commentator against a fake Ollama, JSON parsing, `loaded_models`/options, the benchmark end to end |
 | `tests/test_chess_stockfish.py` **[stockfish]** (6) | evaluation in words, facts for a blunder, a good move and a stalemate, the analysis run once for the comment and the quiz, live analysis with the real Stockfish, the benchmark in both modes |
 | `tests/test_partner.py` (19) | events, the talk rules (rare remarks on your moves and its own, always at the end), analysis requests, `TalkPolicy`, the clock, the deep and "now" facts, one memory with an own-move remark, tone and clock changing live, analysis on demand with and without Stockfish (facts not remembered), advice from legal moves only, the legality check and the rewrite of an analysis, end by mate or time, a tone for every level |
+| `tests/test_voice.py` (4) | push-to-talk keeps audio only while pressed, cuts long speech, "connected" only while audio arrives, the `[voice]` settings and `--voice` |
 | `tests/conftest.py` | `FakeOllama`: a small HTTP server standing in for Ollama (`/api/tags`, `/api/ps`, `/api/chat`); `replies(payload)` chooses the answer from the request |
 
-Run them with `python -m pytest tests` from `laptop_chat/`. They need no GPU and no Ollama.
+Run them with `python -m pytest tests` from `laptop_chat/`. They need no GPU, no Ollama and no microphone.

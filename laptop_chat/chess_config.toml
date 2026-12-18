@@ -59,6 +59,15 @@ Règles :
 [analysis]                  # mode "stockfish": analysis of each player move, by a second Stockfish
 depth = 14                  # ~0.1-0.5 s per move on a laptop CPU; higher = more precise, slower
 
+[voice]                        # push-to-talk button under the Chessmate panel: hold it, speak, release
+source = "robot"               # robot = robot's microphone (run robot/mic_streamer.py on the robot) | local = laptop microphone | off = no button
+listen_host = "0.0.0.0"        # robot only: laptop address the robot connects to
+listen_port = 5005             # robot only: same port as robot/mic_streamer.py --port (and not used by run_chat.sh at the same time)
+input_device = ""              # local only: sounddevice name or index ("" = default)
+min_press_s = 0.3              # shorter presses are ignored
+max_press_s = 30               # longer speech is cut
+# Whisper (speech -> text) uses the [asr] settings of chat_config.toml. It runs on the GPU next to the LLM (~3.5 GB).
+
 [game]                         # starting values; all can be changed in the window
 level = "Débutant"             # Chessmate's strength AND tone: Débutant, Intermédiaire, Avancé, Expert
 clock = "10 min"               # Sans pendule, 3 min + 2 s, 5 min, 10 min, 15 min + 10 s, 30 min

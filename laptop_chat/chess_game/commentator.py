@@ -36,6 +36,8 @@ DEFAULTS: dict[str, dict] = {
                                      "Commente le coup du joueur en français, en une phrase."},
     "game": {"level": "Débutant", "clock": "10 min", "move_delay_s": 5.0},
     "analysis": {"depth": 14},
+    "voice": {"source": "robot", "listen_host": "0.0.0.0", "listen_port": 5005, "input_device": "",
+              "min_press_s": 0.3, "max_press_s": 30.0},
 }
 
 QUIZ_SYSTEM = ("Tu es un analyste d'échecs précis. Tu réponds UNIQUEMENT avec un objet JSON valide, "
